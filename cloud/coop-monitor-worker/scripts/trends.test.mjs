@@ -60,3 +60,17 @@ test('chart views: direct labels are pushed apart and kept inside the plot',asyn
  for(let i=1;i<out.length;i++)assert.ok(out[i].y-out[i-1].y>=14);
  assert.ok(out[0].y>=10&&out.at(-1).y<=190);assert.deepEqual(out.map(i=>i.y),[10,50,64,190]);
 });
+test('the window ends now while readings arrive and at the newest reading once they stop',async()=>{
+ const {trendEnd}=await import('../public/trends.js');const quiet=120000;
+ assert.equal(trendEnd(to,to-5000,quiet),to);assert.equal(trendEnd(to,to-quiet,quiet),to);
+ assert.equal(trendEnd(to,to-quiet-1,quiet),to-quiet-1);assert.equal(trendEnd(to,to-3*86400000,quiet),to-3*86400000);
+ assert.equal(trendEnd(to,NaN,quiet),to);assert.equal(trendEnd(to,to+5000,quiet),to);
+});
+test('a window ending at the last reading keeps its data and later reloads only the two-minute overlap',async()=>{
+ const last=to-3*86400000,queries=[];
+ const model=new TrendData(async path=>{queries.push(new URL('https://test'+path).searchParams);return {readings:queries.length===1?[sample(1,last-1800000),sample(2,last)]:[sample(2,last)],nextCursor:null};});
+ const first=await model.load('coop',1,last);
+ assert.equal(Date.parse(queries[0].get('from')),last-3600000);assert.equal(Date.parse(queries[0].get('to')),last);assert.deepEqual(first.readings.map(r=>r.seq),[1,2]);
+ const again=await model.load('coop',1,last);
+ assert.equal(Date.parse(queries[1].get('from')),last-120000);assert.deepEqual(again.readings.map(r=>r.seq),[1,2]);
+});

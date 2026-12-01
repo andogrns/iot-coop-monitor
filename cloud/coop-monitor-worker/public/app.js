@@ -1,5 +1,5 @@
 import { createHistoryExport } from './history-export.js?v=bbaff202f06f';
-import { METRICS, createTrends, metricValue, nameOf, withUnit } from './trends.js?v=734fdd36a1db';
+import { METRICS, createTrends, metricValue, nameOf, withUnit } from './trends.js?v=97c1d5049243';
 import { bandRange, readingThi, thiBand } from './thi.js?v=12dccfd4748f';
 import { createManualArchives } from './manual-archive.js?v=42f0aa27fd9a';
 import { createArchiveLibrary } from './archive-library.js?v=ac6e99daf55f';

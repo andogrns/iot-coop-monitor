@@ -106,7 +106,15 @@ const VIEW_NOTE = {
   split: 'Each chart has its own scale; the time axis is the same for all of them. Point at any chart, or use the slider, to read every value at the same moment. THI is worked out from temperature and humidity.',
   combined: 'Each line runs from its own lowest value (Low) to its highest (High) in this window, listed on its button; very steady readings stay near the middle instead of being stretched. Heights cannot be compared between readings. Point at the chart, or use the slider, for the actual values.',
 };
-const windowText = hours => hours === 1 ? 'the last hour' : `the last ${hours} hours`;
+// `ended`: the window ends at the newest stored reading (no new readings), not at the current time.
+const windowText = (hours, ended = false) => ended
+  ? (hours === 1 ? 'the hour up to the last reading' : `the ${hours} hours up to the last reading`)
+  : (hours === 1 ? 'the last hour' : `the last ${hours} hours`);
+// End of the trend window: now while readings arrive; once none has arrived for `quietMs` (device offline, uploads
+// paused), the newest stored reading, so the chart keeps showing the last available data like the reading tiles.
+export function trendEnd(now, lastReadingAt, quietMs) {
+  return Number.isFinite(lastReadingAt) && now - lastReadingAt > quietMs ? lastReadingAt : now;
+}
 // THI note under the single chart: where the formula and bands come from.
 const THI_NOTE = 'THI = T°F − (0.55 − 0.0055 × RH) × (T°F − 58), the NRC (1971) formula, from the AHT20 temperature and humidity. '
   + 'Bands for laying hens from Kim et al. (2024): Comfort below 70, Alert 70–75, Danger from 75 (the paper lists 76–81; 75 is the cautious start, as in the Week 1 analysis), Emergency from 81. '
@@ -247,6 +255,10 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
     for(let t=Math.ceil((from-offset)/step)*step+offset;t<=to;t+=step){const px=x(t);if(px<left+22||px>width-right-22)continue;svg.append(el('text',{x:px,y:height-6,'text-anchor':'middle'},formatTime(t)));}
   }
   const gapFor=()=>{const interval=current()?.desiredConfig?.settings?.samplingIntervalSec??5;return Math.max(15000,interval*3000);};
+  // Where the window ends (see trendEnd): the newest reading is the same one the tiles show.
+  const windowEnd=(t=now())=>trendEnd(t,readingTime(current()?.latestReading??{}),Math.max(120000,gapFor()*2));
+  const ended=()=>{if(view)return view.ended;const t=now();return windowEnd(t)<t;};
+  const span=()=>windowText(hours,ended());
   // Gas warning periods (shaded).
   function warnings(svg,readings,x,top,bottom,gapMs){
     let start=null,last=null;
@@ -288,7 +300,7 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
     const root=$('trend-thi');
     const times=bandTimes(readings,readingTime,r=>r.thi,gapFor());
     if(!times.readings){root.replaceChildren(html('p','small',busy?'':'No THI yet: it needs both temperature and humidity readings.'));return;}
-    const head=html('p','thi-summary-title',times.by==='time'?`Time in each band, ${windowText(hours)}`:`Share of readings in each band, ${windowText(hours)}`);
+    const head=html('p','thi-summary-title',times.by==='time'?`Time in each band, ${span()}`:`Share of readings in each band, ${span()}`);
     const list=html('ul','thi-summary-list');
     for(const b of THI_BANDS){
       const v=times.values[b.key],item=html('li',`thi-summary-item${v?'':' empty'}`),swatch=html('span',`thi-swatch thi-${b.key}`);swatch.setAttribute('aria-hidden','true');
@@ -302,14 +314,14 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
   function drawSingle(readings,from,to){
     const svg=$('trend-svg'),f=frame(svg);if(!f)return false;
     const {width,height}=f,gas=metric.key==='mqMv',isThi=metric.key==='thi';
-    svg.setAttribute('aria-label',`${metric.label}${metric.unit?` in ${metric.unit}`:''}, ${windowText(hours)}. Gaps are not connected.${isThi?' Shaded bands: Comfort, Alert, Danger, Emergency.':''}`);
+    svg.setAttribute('aria-label',`${metric.label}${metric.unit?` in ${metric.unit}`:''}, ${span()}. Gaps are not connected.${isThi?' Shaded bands: Comfort, Alert, Danger, Emergency.':''}`);
     if(!valid.length)return true;
     const range=valueRange(valid,metric.key,MIN_SPAN[metric.key]??1),threshold=gas?thresholdFor(readings):null,fit=isThi?fitThiEdges(range.lo,range.hi):fitThreshold(range.lo,range.hi,threshold);
     const axis=yAxis(fit.lo,fit.hi,height<280?4:5);
     const left=Math.max(34,axis.widest*7+14),right=isThi?thiRight(width):12,top=18,bottom=height-26;
     const x=t=>left+(t-from)/(to-from)*(width-left-right),y=v=>top+(axis.max-v)/(axis.max-axis.min)*(bottom-top);
     scales={kind:'single',x,y,left,right,top,bottom,width,from,to};
-    svg.append(el('title',{},`${metric.label}: ${valid.length.toLocaleString()} readings in ${windowText(hours)}`),el('text',{x:4,y:11},metric.unit||SHORT[metric.key]));
+    svg.append(el('title',{},`${metric.label}: ${valid.length.toLocaleString()} readings in ${span()}`),el('text',{x:4,y:11},metric.unit||SHORT[metric.key]));
     if(isThi)thiBands(svg,axis,y,left,right,width);
     grid(svg,axis.ticks,axis.label,y,left,right,width);
     timeAxis(svg,x,from,to,left,right,width,height);
@@ -334,7 +346,7 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
     const gapMs=gapFor(),threshold=thresholdFor(readings),plans=[];
     for(const p of panels){
       const f=frame(p.svg);if(!f)return false;
-      p.svg.setAttribute('aria-label',`${p.m.label}${p.m.unit?` in ${p.m.unit}`:''}, ${windowText(hours)}. Gaps are not connected.`);
+      p.svg.setAttribute('aria-label',`${p.m.label}${p.m.unit?` in ${p.m.unit}`:''}, ${span()}. Gaps are not connected.`);
       const range=valid.length?valueRange(readings,p.m.key,MIN_SPAN[p.m.key]??1):null;
       const fit=!range?null:p.m.key==='mqMv'?fitThreshold(range.lo,range.hi,threshold):p.m.key==='thi'?fitThiEdges(range.lo,range.hi):{lo:range.lo,hi:range.hi,shown:false};
       plans.push({...p,...f,fit,axis:fit?yAxis(fit.lo,fit.hi,f.height<170?3:4):null});
@@ -346,9 +358,9 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
       const pr=p.m.key==='thi'?thiRight(p.width):right;
       const bottom=p.height-24,x=t=>left+(t-from)/(to-from)*(p.width-left-pr),entry={m:p.m,svg:p.svg,value:p.value,x,y:null,top,bottom,right:pr};
       out.push(entry);
-      if(!p.axis){if(valid.length)p.svg.append(el('text',{x:p.width/2,y:p.height/2,'text-anchor':'middle'},`No ${nameOf(p.m)} readings in ${windowText(hours)}`));continue;}
+      if(!p.axis){if(valid.length)p.svg.append(el('text',{x:p.width/2,y:p.height/2,'text-anchor':'middle'},`No ${nameOf(p.m)} readings in ${span()}`));continue;}
       const y=v=>top+(p.axis.max-v)/(p.axis.max-p.axis.min)*(bottom-top);entry.y=y;
-      p.svg.append(el('title',{},`${p.m.label}${p.m.unit?` (${p.m.unit})`:''}, ${windowText(hours)}`));
+      p.svg.append(el('title',{},`${p.m.label}${p.m.unit?` (${p.m.unit})`:''}, ${span()}`));
       if(p.m.key==='thi')thiBands(p.svg,p.axis,y,left,pr,p.width);
       grid(p.svg,p.axis.ticks,p.axis.label,y,left,pr,p.width);
       timeAxis(p.svg,x,from,to,left,pr,p.width,p.height);
@@ -377,11 +389,11 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
   function drawCombined(readings,from,to){
     const svg=$('trend-svg'),f=frame(svg);if(!f)return false;
     const {width,height}=f,shown=shownMetrics();
-    svg.setAttribute('aria-label',`${shown.map(m=>m.label).join(', ')}, each scaled to its own range, ${windowText(hours)}. Gaps are not connected.`);
+    svg.setAttribute('aria-label',`${shown.map(m=>m.label).join(', ')}, each scaled to its own range, ${span()}. Gaps are not connected.`);
     if(!valid.length)return true;
     const labelled=width>=480,left=44,right=labelled?92:12,top=18,bottom=height-26,gapMs=gapFor();
     const x=t=>left+(t-from)/(to-from)*(width-left-right),y=pct=>top+(104-pct)/108*(bottom-top);
-    svg.append(el('title',{},`${shown.map(m=>m.label).join(', ')}, each scaled to its own range, ${windowText(hours)}`));
+    svg.append(el('title',{},`${shown.map(m=>m.label).join(', ')}, each scaled to its own range, ${span()}`));
     grid(svg,[0,25,50,75,100],v=>({0:'Low',50:'Mid',100:'High'})[v]??'',y,left,right,width);
     timeAxis(svg,x,from,to,left,right,width,height);
     warnings(svg,readings,x,top,bottom,gapMs);
@@ -419,10 +431,10 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
     const readings=view?.readings??[],shown=shownMetrics();
     valid=readings.filter(r=>shown.some(m=>Number.isFinite(r[m.key])));
     $('trend-scrub').disabled=!valid.length;$('trend-scrub').max=String(Math.max(0,valid.length-1));
-    const to=view?.to??now(),from=view?.from??to-hours*3600000;
+    const to=view?.to??windowEnd(),from=view?.from??to-hours*3600000;
     $('trend-window').textContent=`${formatDateTime(from)} – ${formatDateTime(to)}, ${timeZone()}`;
     const empty=$('trend-empty');empty.hidden=valid.length>0;
-    empty.textContent=busy?'Loading the trend…':view?`No ${mode==='single'?nameOf(metric):'sensor'} readings in ${windowText(hours)}.`:'No trend data yet.';
+    empty.textContent=busy?'Loading the trend…':view?`No ${mode==='single'?nameOf(metric):'sensor'} readings in ${span()}.`:'No trend data yet.';
     if(combined)renderToggles(readings);
     $('trend-thi').hidden=!thiView;if(thiView)renderThiSummary(readings);
     scales=null;
@@ -434,12 +446,14 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
     const d=current();if(!d||!isVisible())return;
     const token=++request;busy=true;lastAttempt=Date.now();$('trend-refresh').disabled=true;
     if(view?.deviceId!==d.deviceId||view?.hours!==hours){view=null;selectedIndex=-1;}
-    $('trend-status').classList.remove('error');$('trend-status').textContent=`Loading ${windowText(hours)}…`;draw();
+    $('trend-status').classList.remove('error');$('trend-status').textContent=`Loading ${span()}…`;draw();
     try {
-      const result=await model.load(d.deviceId,hours,now(),force,pages=>{if(token===request)$('trend-status').textContent=`Loading ${windowText(hours)}, ${pages} page${pages===1?'':'s'} so far…`;});
+      const t=now(),end=windowEnd(t);
+      const result=await model.load(d.deviceId,hours,end,force,pages=>{if(token===request)$('trend-status').textContent=`Loading ${span()}, ${pages} page${pages===1?'':'s'} so far…`;});
       if(!result||token!==request)return;
-      view=result;selectedIndex=-1;
-      $('trend-status').textContent=`${view.readings.length.toLocaleString()} readings in ${windowText(hours)}. Breaks in the line are gaps in the data. Updates every minute.`;
+      view={...result,ended:end<t};selectedIndex=-1;
+      const count=`${view.readings.length.toLocaleString()} readings in ${span()}. Breaks in the line are gaps in the data.`;
+      $('trend-status').textContent=view.ended?`No new readings since ${formatDateTime(end)}, so the chart shows the last available data. ${count} It moves on when new readings arrive.`:`${count} Updates every minute.`;
       onData();
     } catch(e) {if(token!==request||e.name==='AbortError')return;$('trend-status').classList.add('error');$('trend-status').textContent=`Couldn’t load the trend: ${e.message}${view?' Showing the data loaded earlier.':''}`;}
     finally {if(token===request){busy=false;$('trend-refresh').disabled=false;draw();}}
@@ -449,7 +463,13 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
     const d=current();if(!d){stop(true);return;}
     if(device!==d.deviceId){stop(true);device=d.deviceId;}
     if(!isVisible())return;
-    if(!busy&&Date.now()-lastAttempt>=60000&&(!view||now()-view.to>=60000))load();
+    if(!busy&&Date.now()-lastAttempt>=60000&&due())load();
+  }
+  // Reload once a minute while readings arrive; while they have stopped, only when a newer reading appears.
+  function due(){
+    if(!view)return true;
+    const t=now(),end=windowEnd(t),quiet=end<t;
+    return quiet!==view.ended||(quiet?end!==view.to:end-view.to>=60000);
   }
   // Pressed states: the view switch, and the reading tiles (a tile is "selected" only in the single view).
   function syncControls(){
