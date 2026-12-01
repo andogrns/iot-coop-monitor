@@ -52,14 +52,14 @@
 #history-rows .badge { padding: 1px 8px; font-size: 11px; }
 .history-ok { color: var(--sub); }
 .history-est {
-  display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: var(--radius-pill);
+  display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: var(--radius-tag);
   background: var(--muted-bg); color: var(--muted); font-size: 11px; font-weight: 600; line-height: 1.5;
   text-decoration: none; cursor: help;
 }
 /* Gas-warning rows: danger wash plus a left rule; sensor-fault rows: a warn rule only. */
 #history-rows tr.is-warning td { background: var(--danger-bg); }
 #history-rows tr.is-warning td:first-child { box-shadow: inset 3px 0 0 var(--danger); }
-#history-rows tr.is-warning .badge.danger { background: var(--danger-solid); color: var(--on-danger); }
+#history-rows tr.is-warning .badge.danger { background: var(--danger-solid); color: var(--on-danger); box-shadow: none; }
 #history-rows tr.is-fault td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
 
 /* While another page loads, the current rows stay visible but dimmed. */
@@ -75,7 +75,7 @@
   min-width: 32px; min-height: 30px; padding: 4px 8px; font-size: 12px; font-variant-numeric: tabular-nums;
   border-color: transparent; background: transparent; color: var(--ink);
 }
-.history-pages button[aria-current=page] { background: var(--tint); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.history-pages button[aria-current=page] { background: transparent; border-color: var(--select); color: var(--ink); font-weight: 600; }
 .history-gap { min-width: 20px; text-align: center; color: var(--sub); font-size: 12px; }
 .history-step { gap: 6px; }
 .history-jump { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-size: 12px; color: var(--sub); white-space: nowrap; }

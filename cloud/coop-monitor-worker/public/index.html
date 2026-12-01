@@ -5,16 +5,15 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Coop Monitor</title>
-<link rel="stylesheet" href="/style.css?v=8aef06a87ea5">
-<link rel="stylesheet" href="/history.css?v=d30414bc5ea2">
-<link rel="stylesheet" href="/console.css?v=421038c3a77e">
-<link rel="stylesheet" href="/archives.css?v=fa4b9c5a154a">
-<script type="module" src="/app.js?v=145386451fe7"></script>
+<link rel="stylesheet" href="/style.css?v=7697fbe60a55">
+<link rel="stylesheet" href="/history.css?v=65eb892ea674">
+<link rel="stylesheet" href="/console.css?v=e52fa9d0d724">
+<link rel="stylesheet" href="/archives.css?v=d30631f478c4">
+<script type="module" src="/app.js?v=cfd983e2c577"></script>
 </head>
 <body>
 <header class="app-header">
   <a class="brand" href="#overview" aria-label="Coop Monitor overview">
-    <span class="brand-mark" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-9M7 21h10M12 16C5 16 3 12 3 8c5 0 9 2 9 8ZM12 12c0-6 3-9 9-9 0 6-3 9-9 9Z"/></svg></span>
     <span class="brand-name">Coop Monitor</span>
   </a>
   <nav id="navigation" class="tabs" aria-label="Dashboard sections" hidden>
@@ -72,7 +71,7 @@
   <div class="card-heading">
     <div>
       <h2 id="trend-title">Gas response trend</h2>
-      <p id="trend-subtitle" class="small">Relative gas response · mV</p>
+      <p id="trend-subtitle" class="small">Relative gas response, mV</p>
     </div>
     <div class="trend-controls">
       <div id="trend-views" class="segmented" role="group" aria-label="Chart view"><button type="button" data-chart-view="single" class="selected" aria-pressed="true" title="One reading at a time (choose it with the tiles above)">Single</button><button type="button" data-chart-view="split" aria-pressed="false" title="Every reading on its own chart, side by side">Side by side</button><button type="button" data-chart-view="combined" aria-pressed="false" title="Every reading on one chart">All in one</button></div>
@@ -324,6 +323,6 @@
 <p class="scope-note">MQ-135 measures relative gas response. These readings do not represent validated ammonia ppm.</p>
 </div>
 </main>
-<footer class="app-footer"><span>Coop Monitor</span><span>ESP32-C3 · MQ-135 · AHT20 / BMP280</span></footer>
+<footer class="app-footer"><span>Coop Monitor</span><span>ESP32-C3, MQ-135, AHT20 and BMP280</span></footer>
 </body>
 </html>

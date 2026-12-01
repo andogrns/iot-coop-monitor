@@ -169,8 +169,8 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
   const html=(tag,className,text)=>{const n=document.createElement(tag);if(className)n.className=className;if(text!==undefined)n.textContent=text;return n;};
   const fmt=(m,v)=>formatNumber(v,{digits:m.precision,grouping:false});
   const shown1=(m,v)=>Number.isFinite(v)?withUnit(m,fmt(m,v)):'—';
-  // THI values name their band: "76.4 · Danger".
-  const thiText=v=>{const b=thiBand(v);return b?`${fmt(METRICS.find(m=>m.key==='thi'),v)} · ${b.label}`:'—';};
+  // THI values name their band: "76.4, Danger".
+  const thiText=v=>{const b=thiBand(v);return b?`${fmt(METRICS.find(m=>m.key==='thi'),v)}, ${b.label}`:'—';};
   const shownMetrics=()=>mode==='single'?[metric]:mode==='split'?METRICS:METRICS.filter(m=>!hiddenSeries.has(m.key));
   const tooltip=()=>$('trend-tooltip');
   function hideTooltip(){tooltip().hidden=true;}
@@ -198,8 +198,8 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
   }
   function detailText(r){
     const values=mode==='single'?(metric.key==='thi'?thiText(r.thi):shown1(metric,r[metric.key]))
-      :shownMetrics().map(m=>`${SHORT[m.key]} ${shown1(m,r[m.key])}`).join(' · ');
-    return `${formatDateTime(readingTime(r))} · ${values} · ${describeStatus(r.status).label}${r.sampledAt?'':' · estimated time'}`;
+      :shownMetrics().map(m=>`${SHORT[m.key]} ${shown1(m,r[m.key])}`).join(', ');
+    return `${formatDateTime(readingTime(r))}, ${values}, ${describeStatus(r.status).label}${r.sampledAt?'':', estimated time'}`;
   }
   function marker(svg,x,top,bottom,dots){
     const g=el('g',{'data-selection':''});g.append(el('line',{x1:x,x2:x,y1:top,y2:bottom,class:'chart-guide'}));
@@ -293,7 +293,7 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
     for(const b of THI_BANDS){
       const v=times.values[b.key],item=html('li',`thi-summary-item${v?'':' empty'}`),swatch=html('span',`thi-swatch thi-${b.key}`);swatch.setAttribute('aria-hidden','true');
       item.append(swatch,html('span','thi-summary-name',`${b.label}`),html('span','thi-summary-range',bandRange(b)),
-        html('span','thi-summary-value',times.by==='time'?`${formatDuration(v)} · ${sharePct(v,times.total)}`:sharePct(v,times.total)));
+        html('span','thi-summary-value',times.by==='time'?`${formatDuration(v)}, ${sharePct(v,times.total)}`:sharePct(v,times.total)));
       list.append(item);
     }
     root.replaceChildren(head,list);
@@ -410,7 +410,7 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
     // SVG elements have no .hidden property: set the attribute itself.
     svg.toggleAttribute('hidden',split);svg.classList.remove('has-focus');$('trend-panels').hidden=!split;$('trend-series').hidden=!combined;
     if(split)ensurePanels();
-    if(mode==='single'){$('trend-title').textContent=metric.label+' trend';$('trend-subtitle').textContent=SUBTITLE[metric.key]??`${metric.description} · ${metric.unit}`;}
+    if(mode==='single'){$('trend-title').textContent=metric.label+' trend';$('trend-subtitle').textContent=SUBTITLE[metric.key]??`${metric.description}, ${metric.unit}`;}
     else [$('trend-title').textContent,$('trend-subtitle').textContent]=VIEW_TEXT[mode];
     const thiView=mode==='single'&&metric.key==='thi';
     const legend=$('trend-legend');legend.hidden=mode==='single'&&!gas;
@@ -420,7 +420,7 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
     valid=readings.filter(r=>shown.some(m=>Number.isFinite(r[m.key])));
     $('trend-scrub').disabled=!valid.length;$('trend-scrub').max=String(Math.max(0,valid.length-1));
     const to=view?.to??now(),from=view?.from??to-hours*3600000;
-    $('trend-window').textContent=`${formatDateTime(from)} – ${formatDateTime(to)} · ${timeZone()}`;
+    $('trend-window').textContent=`${formatDateTime(from)} – ${formatDateTime(to)}, ${timeZone()}`;
     const empty=$('trend-empty');empty.hidden=valid.length>0;
     empty.textContent=busy?'Loading the trend…':view?`No ${mode==='single'?nameOf(metric):'sensor'} readings in ${windowText(hours)}.`:'No trend data yet.';
     if(combined)renderToggles(readings);
@@ -436,7 +436,7 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
     if(view?.deviceId!==d.deviceId||view?.hours!==hours){view=null;selectedIndex=-1;}
     $('trend-status').classList.remove('error');$('trend-status').textContent=`Loading ${windowText(hours)}…`;draw();
     try {
-      const result=await model.load(d.deviceId,hours,now(),force,pages=>{if(token===request)$('trend-status').textContent=`Loading ${windowText(hours)} · ${pages} page${pages===1?'':'s'} so far…`;});
+      const result=await model.load(d.deviceId,hours,now(),force,pages=>{if(token===request)$('trend-status').textContent=`Loading ${windowText(hours)}, ${pages} page${pages===1?'':'s'} so far…`;});
       if(!result||token!==request)return;
       view=result;selectedIndex=-1;
       $('trend-status').textContent=`${view.readings.length.toLocaleString()} readings in ${windowText(hours)}. Breaks in the line are gaps in the data. Updates every minute.`;

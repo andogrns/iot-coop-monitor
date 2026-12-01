@@ -1,5 +1,5 @@
 import { createHistoryExport } from './history-export.js?v=bbaff202f06f';
-import { METRICS, createTrends, metricValue, nameOf, withUnit } from './trends.js?v=aa8a7967c4c4';
+import { METRICS, createTrends, metricValue, nameOf, withUnit } from './trends.js?v=734fdd36a1db';
 import { bandRange, readingThi, thiBand } from './thi.js?v=12dccfd4748f';
 import { createManualArchives } from './manual-archive.js?v=42f0aa27fd9a';
 import { createArchiveLibrary } from './archive-library.js?v=ac6e99daf55f';
@@ -132,9 +132,9 @@ function renderBanners(d) {
     const r = d.latestReading, cap = snapshot?.capacity;
     if (hasStatus(latestStatus(d), 'GAS_WARNING')) {
       const mv = formatNumber(r?.mqMv, { digits: 1, unit: 'mV' }), threshold = formatNumber(r?.mqThresholdMv, { digits: 1, unit: 'mV' });
-      if (!d.stale) list.push({ tone: 'danger', title: `Gas warning — ${d.label}`,
+      if (!d.stale) list.push({ tone: 'danger', title: `Gas warning at ${d.label}`,
         text: `Gas response is ${mv}, above the warning threshold of ${threshold}. This is a relative MQ-135 sensor response, not an ammonia ppm value.` });
-      else list.push({ tone: 'warn', title: `${d.label} is offline — its last reading was a gas warning`,
+      else list.push({ tone: 'warn', title: `${d.label} is offline. Its last reading was a gas warning`,
         text: `At ${formatDateTime(readingAt(r))} gas response was ${mv}, above the ${threshold} threshold. The current condition is unknown until the device reconnects.` });
     }
     if (d.writesPaused) list.push({ tone: 'warn', title: 'Uploads are paused',
@@ -201,7 +201,7 @@ function renderTiles(d) {
       }
       note.textContent = !r ? 'No readings yet'
         : !Number.isFinite(v) ? 'Gas sensor value missing'
-        : Number.isFinite(threshold) ? `${formatNumber(r.mqRatio, { digits: 2, minDigits: 2 })}× baseline · warning at ${formatNumber(threshold, { digits: 1, grouping: false })} mV`
+        : Number.isFinite(threshold) ? `${formatNumber(r.mqRatio, { digits: 2, minDigits: 2 })}× baseline, warning at ${formatNumber(threshold, { digits: 1, grouping: false })} mV`
         : 'No warning threshold yet (not calibrated)';
     } else {
       const range = trends.stats(m.key), fixed = x => formatNumber(x, { digits: m.precision, minDigits: m.precision, grouping: false });
@@ -243,14 +243,14 @@ function renderCalibration(d) {
     ['Reference humidity', format(c.humidityPct, ' %')],
     ['Calibration revision', String(c.revision)],
   ] : [];
-  const status = !s ? 'No device report yet.' : !valid ? 'No valid calibration reported.' : `Calibration available · Last reported ${date(s.receivedAt)}${d.stale ? ' · Device offline; showing last reported values.' : ''}`;
+  const status = !s ? 'No device report yet.' : !valid ? 'No valid calibration reported.' : `Calibration available, last reported ${date(s.receivedAt)}${d.stale ? ', Device offline; showing last reported values.' : ''}`;
   const add = (target, list) => { for (const [label, value] of list) { const item = el('div'); item.append(el('dt', '', label), el('dd', '', value)); target.append(item); } };
   for (const panel of document.querySelectorAll('[data-calibration-panel]')) {
     const compact = panel.closest('#overview') !== null;
     panel.querySelector('[data-calibration-status]').textContent = !compact ? status
       : !s ? 'No report from the device yet.'
       : !valid ? 'Not calibrated. Gas warnings stay off until calibration is run from the Console.'
-      : `Calibrated${d.stale ? ' · last reported values (device offline)' : ''}`;
+      : `Calibrated${d.stale ? ', last reported values (device offline)' : ''}`;
     const values = panel.querySelector('[data-calibration-values]'); values.replaceChildren();
     add(values, compact && valid ? [fields[0], ['Warning threshold now', fields[2][1]], ['Reference conditions', `${format(c.temperatureC, ' °C')} / ${format(c.humidityPct, ' %')}`], fields[4]] : fields);
     if (compact) { const extra = panel.querySelector('[data-calibration-extra]'); extra.replaceChildren(); add(extra, valid ? [['Last reported', formatDateTime(s?.receivedAt)], ...fields] : []); }
@@ -261,7 +261,7 @@ const RESET_TEXT = { power_on: 'Power-on (power cut or cable)', brownout: 'Brown
 function renderHealth(d) {
   const h = d.state?.health, items = [];
   const add = (label, value, bad = false, flag = label, key = false) => items.push({ label, value, bad, flag, key });
-  const sensor = s => !s ? 'not reported' : `${s.ok === false ? 'Error' : 'OK'} · ${s.recovered ?? 0} retried · ${s.failed ?? 0} failed`;
+  const sensor = s => !s ? 'not reported' : `${s.ok === false ? 'Error' : 'OK'}, ${s.recovered ?? 0} retried, ${s.failed ?? 0} failed`;
   if (h) {
     add('Last restart', RESET_TEXT[h.resetReason] ?? h.resetReason ?? 'not reported', ['panic', 'brownout', 'task_watchdog', 'interrupt_watchdog', 'watchdog'].includes(h.resetReason), 'restarted after a fault', true);
     if (Number.isFinite(h.rssiDbm)) add('Wi-Fi signal', `${h.rssiDbm} dBm (${h.rssiDbm >= -60 ? 'good' : h.rssiDbm >= -72 ? 'fair' : 'weak'})`, h.rssiDbm < -72, 'weak Wi-Fi', true);
@@ -272,7 +272,7 @@ function renderHealth(d) {
     add('AHT20 (temperature, humidity)', sensor(h.aht), h.aht?.ok === false, 'AHT20 sensor error');
     add('BMP280 (pressure)', sensor(h.bmp), h.bmp?.ok === false, 'BMP280 sensor error');
     const sd = h.sd;
-    if (sd) add('SD backup', sd.state === 'ok' ? `OK · ${format((sd.fileBytes ?? 0) / 1024, ' KiB')} this boot · ${sd.flushes ?? 0} writes${sd.flushFailures || sd.verifyFailures ? ` · ${(sd.flushFailures ?? 0) + (sd.verifyFailures ?? 0)} errors` : ''}` : sd.state === 'disabled' ? 'Disabled' : sd.state === 'absent' ? 'No card' : 'Error', sd.state === 'error' || sd.state === 'absent' || (sd.flushFailures ?? 0) + (sd.verifyFailures ?? 0) > 0, 'SD backup problem');
+    if (sd) add('SD backup', sd.state === 'ok' ? `OK, ${format((sd.fileBytes ?? 0) / 1024, ' KiB')} this boot, ${sd.flushes ?? 0} writes${sd.flushFailures || sd.verifyFailures ? `, ${(sd.flushFailures ?? 0) + (sd.verifyFailures ?? 0)} errors` : ''}` : sd.state === 'disabled' ? 'Disabled' : sd.state === 'absent' ? 'No card' : 'Error', sd.state === 'error' || sd.state === 'absent' || (sd.flushFailures ?? 0) + (sd.verifyFailures ?? 0) > 0, 'SD backup problem');
   }
   const flagged = items.filter(i => i.bad), main = [...flagged, ...items.filter(i => !i.bad && i.key)], rest = items.filter(i => !main.includes(i));
   const fill = (target, list) => { target.replaceChildren(); for (const i of list) { const item = el('div'), dd = el('dd', i.bad ? 'flag' : '', i.value); item.append(el('dt', '', i.label), dd); target.append(item); } };
@@ -285,7 +285,7 @@ function renderHealth(d) {
   const list = $('boot-list'); list.replaceChildren();
   for (const b of d.recentBoots ?? []) {
     const m = /reset=([a-z_]+)/.exec(b.message ?? ''), memory = /cause=tls_memory/.test(b.message ?? '');
-    list.append(el('li', '', `${formatDateTime(b.startedAt)} · ${memory ? 'Automatic restart (upload memory exhausted)' : m ? (RESET_TEXT[m[1]] ?? m[1]) : 'reason not reported'}`));
+    list.append(el('li', '', `${formatDateTime(b.startedAt)}, ${memory ? 'Automatic restart (upload memory exhausted)' : m ? (RESET_TEXT[m[1]] ?? m[1]) : 'reason not reported'}`));
   }
   if (!list.children.length) list.append(el('li', '', 'No restarts recorded.'));
 }
@@ -464,7 +464,7 @@ function renderHistoryView() {
   if (d && shown && n) { if (latest) meta.push('last 30 days'); meta.push(orderText); }
   if (d && !latest && historyRange && historyState !== 'idle') meta.unshift(historyRangeText(historyRange));
   const strong = el('strong', '', main);
-  $('history-count').replaceChildren(...(main ? [strong] : []), ...(main && meta.length ? [el('span', 'history-summary-meta', ` · ${meta.join(' · ')}`)] : []));
+  $('history-count').replaceChildren(...(main ? [strong] : []), ...(main && meta.length ? [el('span', 'history-summary-meta', `, ${meta.join(', ')}`)] : []));
 
   // Export always names exactly what it will download.
   const exp = $('export');

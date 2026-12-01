@@ -105,7 +105,7 @@
 .manual-relative { color: var(--ink); }
 .settings-row { align-items: start; }
 .settings-row .field { margin: 0; }
-.settings-summary { margin: var(--space-4) 0 var(--space-2); padding: var(--space-2) var(--space-3); border-left: 3px solid var(--accent); background: var(--panel-2); color: var(--ink); font-size: 13px; }
+.settings-summary { margin: var(--space-4) 0 var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius); background: var(--panel-2); color: var(--ink); font-size: 13px; }
 .settings-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--line); }
 
 /* ---------- Gas warning alerts card (alerts.js) ---------- */
@@ -132,7 +132,7 @@
 .alerts-vars { margin: calc(-1 * var(--space-2)) 0 var(--space-4); }
 .alerts-vars .small { margin: 0 0 var(--space-2); }
 .alerts-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-.alerts-chip { min-height: 28px; padding: 2px 8px; border-radius: var(--radius-pill); background: var(--panel-2); border-color: var(--line); }
+.alerts-chip { min-height: 28px; padding: 2px 8px; border-radius: var(--radius-tag); background: var(--panel-2); border-color: var(--line); }
 .alerts-chip code { font: 12px var(--mono); color: var(--ink); }
 .alerts-chip:hover { border-color: var(--accent); }
 .alerts-check { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-3) 0 0; color: var(--ink); }
@@ -140,7 +140,7 @@
 .alerts-preview-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-3); }
 .alerts-preview-head h3 { margin: 0; }
 .alerts-preview {
-  padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius-sm);
+  padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-sm);
   background: var(--panel-2); color: var(--ink); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere;
 }
 .alerts-preview.muted { opacity: .6; }

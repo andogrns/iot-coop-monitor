@@ -20,8 +20,8 @@
 
 /* Folder rows */
 .arc-folder { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); min-width: 0; }
-.arc-folder.manual { border-left: 3px solid var(--info); }
-.arc-folder.incomplete { border-color: var(--warn); border-left-width: 3px; }
+.arc-folder.manual { border-left-color: var(--info); }
+.arc-folder.incomplete { border-color: var(--warn); }
 .arc-row { display: flex; align-items: center; gap: var(--space-3); padding-right: var(--space-4); }
 button.arc-toggle {
   flex: 1; min-width: 0; justify-content: flex-start; align-items: flex-start; text-align: left; gap: var(--space-3);
@@ -38,7 +38,7 @@ button.arc-toggle:hover:not(:disabled) { background: var(--panel-2); }
 .arc-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .arc-title { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .arc-meta { display: flex; flex-wrap: wrap; column-gap: var(--space-2); font-size: 12px; color: var(--sub); }
-.arc-meta > span:not(:last-child)::after { content: '·'; margin-left: var(--space-2); }
+.arc-meta > span:not(:last-child)::after { content: ','; }
 .arc-row .archive-resume { flex-shrink: 0; }
 
 /* Folder body */
