@@ -1,5 +1,44 @@
 # Coop Monitor verification
 
+## Trend shows the last available data when offline: 1 December 2026 (deployed as `5100ef57`, user-requested)
+
+- **Request (user):** the Overview trend showed only the last 1/6/12/24 h up to now, so an offline device gave an empty chart; show the last available data instead, like the tiles.
+- **Change:** `public/trends.js` only (plus `version-assets.mjs` hash updates in `app.js`/`index.html`). The window ends now while readings arrive, and at the snapshot's `latestReading` once none has arrived for max(2 min, 2 × line-break gap). Backend and API unchanged.
+- **Host tests:** `node --check` on `trends.js` and `app.js`; `node --test scripts/*.test.mjs` 152/152 (two new: `trendEnd` cases; an anchored window reloads only the two-minute overlap). `version-assets.mjs` updated 2 files, then 0.
+- **Synthetic browser check (Chrome via Playwright, `.local/offline-trend/`, a copy of the UX preview harness with `QUIET_HOURS`; no production access):** device silent 5 h: status "No new readings since …", 1 h window 14:37:55–15:37:55 with 720 readings drawn; 6 h Single, Side by side, All in one and THI all drawn with data; tile notes show the 6 h range. Live device: unchanged ("… in the last hour … Updates every minute", window ends now). Transition: device silenced at 20:39:34, chart switched to the last reading at 20:41:38; device back, chart returned to the live window by 20:42:42; no page errors. The only console error was the harness's favicon 404.
+- **Deploy (user-authorized):** before, `1d1bfd0b` current and only `trends.js`, `app.js`, `index.html` differed from live (diff = this change); dry run same bindings/vars. After, `/health` ok, 20/20 live assets match local, anonymous `/api/snapshot`, `/api/history`, `/api/alerts` return 401.
+- **Not verified:** the signed-in production dashboard (the agent does not sign in), a real offline device, Safari/Firefox, phones.
+
+## Dashboard "Paper" restyle: 1 December 2026 (deployed as `1d1bfd0b`, user-requested)
+
+- **Request (user):** apply mockup variant B "Paper" (`outputs/dashboard_refresh_2026-12-01/`) to the live website and deploy it.
+- **Change:** presentation only. `style.css` tokens and components (neutral white page, outlined status tags, dot and text for connection, underlined tabs, 4 px corners, quieter tile values), small rule changes in `history.css`, `console.css` and `archives.css`, the logo tile removed from `index.html`, and " · " separators replaced by commas in `app.js`/`trends.js` UI strings, plus two banner titles without the em dash. The `app.js` and `trends.js` content equals the offline-preview copies (apart from line endings). No backend, API, migration or firmware change.
+- **Before deploy:** all 20 live assets matched local (read-only SHA-256); 150/150 Node tests; `version-assets.mjs` updated 2 files and then reported 0; wrangler dry run with the same bindings and vars. Synthetic preview of the changed code (Overview light/dark/390 px, gas-warning fixture, History, Console, Settings, Archives): no page errors and no horizontal overflow; visually the same as the mockup.
+- **After deploy:** `/health` ok; 20/20 live assets and the 5 versioned URLs in the live `index.html` match local; anonymous `/api/snapshot`, `/api/history` and `/api/alerts` return 401; the public sign-in page loads the new tokens (`--bg` #ffffff, 4 px card radius) with no page errors.
+- **Not verified:** the authenticated production dashboard (the agent does not sign in), Safari/Firefox and a real phone.
+
+## Analysis notebook for the November data: 29 November 2026 (host execution, no device or cloud action)
+
+- **Request (user):** build the `.ipynb` for the newly pulled data, in the same format as the Week 1 notebook.
+- **Result:** `outputs/database-export/20261129_d1_full/Plots/november_analysis.ipynb` (53 cells, 26 executed code cells, 20 embedded figures, 0 errors) with its generator `Plots/build_nb.py`, built the same way as `Week 1 Readings/Plots/build_nb.py` (shared namespace, stdout and figures embedded, final bare expression displayed, Gradio cell syntax-checked only).
+- **Data layer:** reads `csv/readings_flattened.csv` from the same export (79,952 samples → 78,960 after dropping `WARMUP`/`CAL_*` → 1,310 five-minute medians in 4 sessions). No D1, R2, device or Git action in this step.
+- **Format differences forced by the data:** sessions are split at gaps over one hour; the shared record is not continuous, so the time-series figure draws one line per session and marks session boundaries; the field run never drops below THI 75, so the hourly analysis uses the emergency threshold 81; k-means runs k = 2 on everything (T₀ = 207.8 mV, silhouette 0.85) before k = 3 inside each phase (A: T₁ 157.9, T₂ 174.5 mV; B: T₁ 236.4, T₂ 265.1 mV).
+- **Findings quoted in the notebook, checked against the built outputs:** THI ≥ 75 for the whole field run (76.2–83.8, 13.2 h of emergency THI ≥ 81); `GAS_WARNING` on 86.6% of all five-minute medians and 100% of the 16–19 and 25–26 Nov sessions against the calibrated threshold 156.78 mV; median `mqRatio` 1.06 → 1.21 → 1.27 → 1.80 across sessions with an unchanged 136.33 mV baseline; MQ–RH r = +0.63 pooled but +0.06 within sessions (per-day 4 of 7 positive, sign test p = 1.000); ΔMQ–ΔRH 30 min r = +0.10 (p = 0.155), ΔMQ–Δtemp r = +0.23 (p = 0.0002); k-means centroids verified to the global optimum by exhaustive search (0.000000 mV difference, 0 status differences).
+- **Prose/table consistency pass:** the first build silently dropped the session table (a cell ending in an indented continuation line is executed, not evaluated) and computed `jam` as 0.0 (an aggregate lambda received the column name, not the group key); both were fixed and the rebuilt tables re-read. Several prose figures were corrected to the values the notebook actually prints (sign test p, n = 224 thirty-minute differences, the local k-means solutions in 6.4).
+- **Not verified:** the notebook was not opened in Jupyter or run cell by cell there; Gradio was not installed, so the dashboard cell was only syntax-checked (same limitation as Week 1).
+
+## Full D1 database export: 29 November 2026 (read-only cloud pull, no writes)
+
+- **Request (user):** pull all available data from the database into a folder.
+- **Method:** from `cloud/coop-monitor-worker/`, `cf.ps1 d1 export coop-monitor-db --remote` (full SQL dump) plus one `cf.ps1 d1 execute coop-monitor-db --remote --json --command "SELECT * FROM <table>"` per table. Read-only: no writes, migrations, deploy or device command. `d1 export` warned that the database is briefly unavailable to serve queries while it runs.
+- **Result:** `outputs/database-export/20261129_d1_full/` (Git-ignored): 23 MB SQL dump, per-table JSON and CSV, a 79,952-row flattened `readings_flattened.csv`, a local `node:sqlite` copy, `manifest.json`, `build_export.mjs` and a `README.md`.
+- **Row counts (live D1 = local copy):** devices 1, boot_sessions 9, reading_windows 6,652 blocks, device_logs 0, config_history 4, commands 6, archive_manifests 778, manual_archives 3, system_state 5, maintenance_leases 0.
+- **Consistency checks:** the dump imported cleanly into SQLite (12 tables, including 4 `d1_migrations` rows); per-table counts match the live queries; samples unpacked from `reading_windows` sum to 79,952, matching the per-status counts (GAS_WARNING 68,108, OK 10,852, WARMUP 494, WARMUP|CAL_MISSING 48, CAL_STABILIZING|WARMUP|CAL_MISSING 251, CAL_COLLECTING|CAL_MISSING 150, CAL_STABILIZING|CAL_MISSING 49).
+- **Data coverage observed:** readings from 4 Nov 09:57 UTC to 26 Nov 04:43:05 UTC, nine boots; the newest boots are 25 Nov 02:03 and 02:07 UTC, the latter uploading until 26 Nov 04:43 UTC. This is a database fact only; it does not establish current device uptime or why uploads stopped.
+- **Not included:** the 778 R2 objects in `coop-monitor-archives` (130,776 samples, 10 Oct 08:00 to 27 Oct 06:00 UTC, 5,984,494 compressed bytes); only their manifest rows are in D1. They can be pulled separately.
+- **Handling:** the export contains the device `token_hash` and all measurement/command/state rows; it stays private and must not be committed or published.
+- **Does not establish:** device health, data that never reached the cloud (SD-only or RAM-dropped readings), or remote Git state.
+
 ## MicroSD card unreadable on the PC: 25 November 2026 (read-only diagnosis, no recovery yet)
 
 - **Request (user):** recover the coop sensor readings from the field microSD (SanDisk Ultra 32 GB) after it would not open on the laptop.
@@ -14,6 +53,7 @@
 - Evidence layer: STL export from `outputs/coop_case_v7t_tube/V7T_Tube.blend` (Blender 5.2, `work/export_coop_case_v7t_stl.py`) and slicing with portable PrusaSlicer 2.9.6 using the V5a reference profile (`work/slice_coop_case_v7t.py`). No printing, physical fit, device, cloud or Git action.
 - All 11 STLs exported with determinant +1 rotations; volumes match `validation_v7t.json` to 0.01 cm3; print sizes match its `print_orientation` figures. Every STL sliced with no slicer warnings.
 - Reference result: full kit 189.3 g, 8 h 04 min. Largest parts: body 82.0 g (3 h 38 min, support 2.9 % of extrusion), door M 31.0 g (support 6.9 %).
+- Print plates (`work/plate_coop_case_v7t.py`; PrusaSlicer `--merge` crashed with 0xC0000005, so the script writes its own multi-object 3MF and slices it with `--dont-arrange`): plate 1 body, pillar, carrier, plugs P1 to P4 103.0 g, 4 h 25 min; plate 2 doors S and M 58.5 g, 2 h 40 min; plate 3 lid 27.4 g, 57 min; total 188.9 g. Every part stays 2 mm or more inside the 250 x 210 bed with 5 mm or more between parts. Packaged with STLs, per-part G-code, renders and .blend as `outputs/coop_case_v7t_tube/coop_case_v7t_package.zip` (45 files, archive test passed).
 - Does not establish: results on the user's printer or filament, physical fit, or that the assumed module, modem and breadboard sizes are right.
 
 ## Week 1 notebook laying-hen temperature limit: 23 November 2026 (analysis only, host execution)

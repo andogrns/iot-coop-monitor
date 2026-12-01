@@ -1,5 +1,21 @@
 # Cloudflare deployment record
 
+**1 December 2026 second rollout (user-requested):** version `5100ef57-206e-4b0a-ace8-e2c626ece048` replaces `1d1bfd0b`. The Overview trend shows the last available data when no new readings arrive (device offline, uploads paused) instead of an empty window.
+- **Assets:** `trends.js`, plus the `?v=` hash updates in `app.js` and `index.html`.
+- **Unchanged:** backend `src/`, `wrangler.jsonc`, migrations; no secret, binding, var or cron change.
+- **Before deploy:** `1d1bfd0b` was current; 17/20 live assets matched local and the other 3 differed only by this change; 152/152 tests passed; `version-assets.mjs` 0 changes; dry run showed the same bindings and vars.
+- **Wrangler:** 3 assets uploaded, 17 already present.
+- **After deploy:** `/health` ok; 20/20 live assets match local; the live `index.html` and `app.js` reference the new hashes; anonymous `/api/snapshot`, `/api/history` and `/api/alerts` return 401.
+- **Not done:** no D1/R2 write or device action; the authenticated dashboard was not opened by the agent.
+
+**1 December 2026 rollout (user-requested after reviewing the offline previews):** version `1d1bfd0b-612e-48d0-95a6-16d7ddf2ae64`. The dashboard takes the "Paper" look (variant B in `outputs/dashboard_refresh_2026-12-01/`), with the same layout, tiles and behaviour.
+- **Assets:** `style.css`, `history.css`, `console.css`, `archives.css`, `index.html` (logo tile removed), `app.js` and `trends.js` (UI text separators only).
+- **Unchanged:** backend `src/`, CSV export; no migration, secret, binding, var or cron change.
+- **Before deploy:** all 20 live assets matched local; 150/150 tests passed; `version-assets.mjs` updated 2 files, then 0; dry run showed the same bindings and vars.
+- **Wrangler:** 7 assets uploaded, 13 already present.
+- **After deploy:** `/health` ok; all 20 live assets and the 5 versioned asset URLs match local; anonymous `/api/snapshot`, `/api/history` and `/api/alerts` return 401; the public sign-in page shows the new styling.
+- **Not done:** no D1/R2 write, device action or Git commit; the authenticated dashboard was not opened by the agent.
+
 **21 November 2026 rollout (user-requested after reviewing the local preview):** version `1bc3efed-c3d5-4b6c-b07e-cbe2d7f644bf` replaces `c10a2a0f`. The dashboard shows THI (temperature-humidity index), worked out in the browser from temperature and humidity: an Overview tile, a trend with heat-stress bands and the time spent in each band, THI in Side by side and All in one, and a History column.
 - **Assets:** `index.html`, `app.js`, `trends.js`, `style.css` and the new `thi.js`.
 - **Unchanged:** backend `src/` (as committed in `01fb53a`), CSV export; no migration, secret, binding, var or cron change.
