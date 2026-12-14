@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 
 const root = new URL('../public/', import.meta.url);
 const ORDER = ['csv.js', 'archive-zip.js', 'format.js', 'ui.js', 'thi.js', 'trends.js', 'history-export.js', 'history-selection.js', 'history-pager.js',
-  'manual-archive.js', 'archive-library.js', 'console.js', 'alert-settings.js', 'alerts.js', 'app.js', 'style.css', 'history.css', 'console.css', 'archives.css', 'index.html'];
+  'manual-archive.js', 'archive-library.js', 'demo-commands.js', 'console.js', 'alert-settings.js', 'alerts.js', 'app.js', 'style.css', 'history.css', 'console.css', 'archives.css', 'index.html'];
 const versions = new Map();
 let changed = 0;
 for (const name of ORDER) {

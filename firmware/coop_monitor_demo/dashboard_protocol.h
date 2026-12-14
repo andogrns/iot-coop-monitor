@@ -6,13 +6,13 @@
 
 namespace dashboard {
 constexpr uint32_t PROTOCOL_VERSION = 1;
-// Must match /^cloudflare-(\d+)\.(\d+)\.(\d+)$/ >= 1.2.0 so the dashboard Console
-// enables all 14 remote commands (including SD card backup commands) unchanged.
-constexpr char FIRMWARE_VERSION[] = "cloudflare-1.2.0";
+// Uses -demo suffix so the dashboard Console enables both SD commands AND the Demo showcase triggers card
+// exclusively on demo devices while keeping production coop-monitor-01 clean and unaffected.
+constexpr char FIRMWARE_VERSION[] = "cloudflare-1.2.0-demo";
 constexpr char DEFAULT_DEVICE_ID[] = "coop-monitor-demo";
 constexpr char ENDPOINT[] = "https://coop-monitor-worker.coop-monitor-worker.workers.dev/api/device/exchange";
 constexpr size_t READING_CAPACITY = 64, LOG_CAPACITY = 16, BATCH_SIZE = 12;
-constexpr size_t COMMAND_CAPACITY = 12, RESPONSE_LIMIT = 16384;
+constexpr size_t COMMAND_CAPACITY = 6, RESPONSE_LIMIT = 16384;
 
 struct Monitoring {
   uint32_t revision = 0;
@@ -97,16 +97,17 @@ struct Report {
 // Values are stored in the NVS command journal: append new types only, never reorder.
 enum class CommandType : uint8_t {
   NONE, CAL_SHOW, CAL_EXPORT, CAL_START, CAL_CANCEL, NET_STATUS, NET_RECONNECT,
-  CONFIG_SHOW, RESTART, HELP, SD_STATUS, SD_TAIL, SD_FLUSH, SD_EJECT, SD_MOUNT
+  CONFIG_SHOW, RESTART, HELP, SD_STATUS, SD_TAIL, SD_FLUSH, SD_EJECT, SD_MOUNT,
+  DEMO_TRIGGER
 };
-constexpr unsigned COMMAND_TYPE_MAX = 14;
+constexpr unsigned COMMAND_TYPE_MAX = 15;
 enum class Phase : uint8_t { EMPTY, ACCEPTED, RUNNING, COMPLETED, FAILED, UNCERTAIN };
 
 inline const char *typeName(CommandType t) {
   static const char *names[] = {
     "", "CAL_SHOW", "CAL_EXPORT", "CAL_START", "CAL_CANCEL", "NET_STATUS",
     "NET_RECONNECT", "CONFIG_SHOW", "RESTART", "HELP",
-    "SD_STATUS", "SD_TAIL", "SD_FLUSH", "SD_EJECT", "SD_MOUNT"
+    "SD_STATUS", "SD_TAIL", "SD_FLUSH", "SD_EJECT", "SD_MOUNT", "DEMO_TRIGGER"
   };
   static_assert(sizeof(names) / sizeof(names[0]) == COMMAND_TYPE_MAX + 1, "command names must match CommandType");
   return static_cast<unsigned>(t) <= COMMAND_TYPE_MAX ? names[static_cast<unsigned>(t)] : "";
@@ -131,9 +132,10 @@ inline bool terminal(Phase p) { return p == Phase::COMPLETED || p == Phase::FAIL
 struct Command {
   char id[65]{}; CommandType type = CommandType::NONE;
   Phase phase = Phase::EMPTY; bool acknowledged = false, dispatched = false;
-  int64_t expiresUtcMs = 0; char message[384]{};
+  int64_t expiresUtcMs = 0; char arg[144]{}; char message[384]{};
 };
 
-struct Journal { uint32_t magic = 0x434d4431; Command entries[COMMAND_CAPACITY]{}; uint32_t checksum = 0; };
+struct Journal { uint32_t magic = 0x434d4433; Command entries[COMMAND_CAPACITY]{}; uint32_t checksum = 0; };
+static_assert(sizeof(Journal) < 3900, "Command journal must fit in a single NVS page for atomic copy-on-write");
 struct SavedMonitoring { uint32_t magic = 0x43464731; Monitoring value; uint32_t checksum = 0; };
 } // namespace dashboard

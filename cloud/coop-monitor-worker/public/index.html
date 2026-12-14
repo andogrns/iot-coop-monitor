@@ -8,9 +8,9 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css?v=7697fbe60a55">
 <link rel="stylesheet" href="/history.css?v=65eb892ea674">
-<link rel="stylesheet" href="/console.css?v=e52fa9d0d724">
+<link rel="stylesheet" href="/console.css?v=6c0d383b97a7">
 <link rel="stylesheet" href="/archives.css?v=d30631f478c4">
-<script type="module" src="/app.js?v=22f12c23dda4"></script>
+<script type="module" src="/app.js?v=153a4109df43"></script>
 </head>
 <body>
 <header class="app-header">
@@ -226,6 +226,11 @@
 <section id="console" class="tab" aria-label="Console" hidden>
 <div class="console-layout">
 <div class="console-main">
+<article id="demo-controls-card" class="card demo-card" hidden>
+  <div class="card-heading"><div><h2>Demo showcase triggers</h2><p class="small">Instant controls for this demo monitor. Triggers take effect on the next reading.</p></div><span class="badge info">Demo device</span></div>
+  <div id="demo-controls" class="demo-controls"></div>
+  <div id="demo-last-result" class="demo-last-result" hidden></div>
+</article>
 <article class="card"><div class="card-heading"><h2>Send a command</h2><span class="small">The device replies within a few seconds</span></div>
 <form id="command-form" class="command-form">
 <select id="command" hidden aria-hidden="true" tabindex="-1"><option>CAL_SHOW</option><option>CAL_EXPORT</option><option>CAL_START</option><option>CAL_CANCEL</option><option>NET_STATUS</option><option>NET_RECONNECT</option><option>CONFIG_SHOW</option><option>RESTART</option><option>HELP</option><option>SD_STATUS</option><option>SD_TAIL</option><option>SD_FLUSH</option><option>SD_MOUNT</option><option>SD_EJECT</option></select>

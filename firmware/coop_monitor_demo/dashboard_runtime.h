@@ -52,6 +52,7 @@ struct Health {
 
 struct DemoCloudOverrides {
   bool offline = false;
+  uint32_t offlineStartMs = 0;  // Optional short delay so remote DEMO_TRIGGER receipt finishes before disconnecting
   uint32_t offlineUntilMs = 0;  // 0 = indefinite until DEMO OFFLINE OFF
   bool weakWifi = false;
   bool lowMemory = false;
@@ -160,7 +161,7 @@ inline void exchangeStage(const char *stage) { Guard lock; snprintf(diagnostic.s
 inline bool saveJournalLocked() {
   journal.checksum = crc32(&journal, offsetof(Journal, checksum));
   Preferences prefs; if (!prefs.begin("coopcmd", false)) { commandsBlocked = true; return false; }
-  bool ok = prefs.putBytes("journal", &journal, sizeof(journal)) == sizeof(journal); prefs.end();
+  bool ok = prefs.putBytes("journal3", &journal, sizeof(journal)) == sizeof(journal); prefs.end();
   if (!ok) commandsBlocked = true;
   return ok;
 }
@@ -292,11 +293,13 @@ inline void setSensorHealth(bool ahtOk, uint32_t ahtRecovered, uint32_t ahtFaile
 }
 
 // ---------- Demo cloud hooks ----------
-inline void demoSetOffline(bool offline, uint32_t durationSec = 0) {
+inline void demoSetOffline(bool offline, uint32_t durationSec = 0, uint32_t startDelayMs = 0) {
   Guard lock;
   const bool wasOffline = demoCloud.offline;
   demoCloud.offline = offline;
-  demoCloud.offlineUntilMs = (offline && durationSec > 0) ? (millis() + durationSec * 1000UL) : 0;
+  const uint32_t startAt = (offline && startDelayMs > 0) ? (millis() + startDelayMs) : 0;
+  demoCloud.offlineStartMs = startAt;
+  demoCloud.offlineUntilMs = (offline && durationSec > 0) ? (millis() + startDelayMs + durationSec * 1000UL) : 0;
   if (offline && !wasOffline) {
     logLocked("warn", "Demo trigger: cloud upload paused locally (queuing readings in RAM)");
   } else if (!offline && wasOffline) {
@@ -545,8 +548,14 @@ inline bool acceptResponse(cJSON *root, const NetworkSettings &s, const Batch &b
     if (pending) continue;
     const int64_t expires = parseUtc(stringField(v, "expiresAt")); if (!expires) continue;
     if (t == CommandType::CAL_START && !cJSON_IsTrue(field(field(v, "args"), "referenceConditionsConfirmed"))) continue;
+    const char *demoCmd = nullptr;
+    if (t == CommandType::DEMO_TRIGGER) {
+      demoCmd = stringField(field(v, "args"), "command");
+      if (!demoCmd || !*demoCmd || strlen(demoCmd) >= sizeof(Command::arg)) continue;
+    }
     if (strcmp(status, "queued") && strcmp(status, "accepted") && strcmp(status, "running")) continue;
     Command c; snprintf(c.id, sizeof(c.id), "%s", id); c.type = t; c.expiresUtcMs = expires;
+    if (demoCmd) snprintf(c.arg, sizeof(c.arg), "%s", demoCmd);
     c.phase = !strcmp(status, "accepted") ? Phase::ACCEPTED : !strcmp(status, "running") ? Phase::RUNNING : Phase::EMPTY;
     incoming[incomingCount++] = c;
   }
@@ -631,11 +640,12 @@ inline void workerTask(void *) {
       if (demoCloud.offline && demoCloud.offlineUntilMs &&
           static_cast<int32_t>(millis() - demoCloud.offlineUntilMs) >= 0) {
         demoCloud.offline = false;
+        demoCloud.offlineStartMs = 0;
         demoCloud.offlineUntilMs = 0;
         ++health.wifiReconnects;
         logLocked("info", "Demo offline timer finished; reconnecting and draining queued readings");
       }
-      simOffline = demoCloud.offline;
+      simOffline = demoCloud.offline && (!demoCloud.offlineStartMs || static_cast<int32_t>(millis() - demoCloud.offlineStartMs) >= 0);
     }
     uint32_t now = millis();
     if (activeRevision != s.revision) {
@@ -742,18 +752,21 @@ inline void begin() {
     prefs.end();
   }
   bool journalExists = false;
-  if (prefs.begin("coopcmd", true)) {
-    journalExists = prefs.isKey("journal");
-    if (journalExists && (prefs.getBytesLength("journal") != sizeof(journal) ||
-        prefs.getBytes("journal", &journal, sizeof(journal)) != sizeof(journal) ||
-        journal.magic != 0x434d4431 || journal.checksum != crc32(&journal, offsetof(Journal, checksum)))) {
+  if (prefs.begin("coopcmd", false)) {
+    // Reclaim obsolete multi-page journal blobs from older demo builds so atomic copy-on-write has ample NVS space.
+    if (prefs.isKey("journal")) prefs.remove("journal");
+    if (prefs.isKey("journal2")) prefs.remove("journal2");
+    journalExists = prefs.isKey("journal3");
+    if (journalExists && (prefs.getBytesLength("journal3") != sizeof(journal) ||
+        prefs.getBytes("journal3", &journal, sizeof(journal)) != sizeof(journal) ||
+        journal.magic != 0x434d4433 || journal.checksum != crc32(&journal, offsetof(Journal, checksum)))) {
       commandsBlocked = true;
     }
     prefs.end();
   }
   if (!commandsBlocked) {
     for (auto &c : journal.entries) {
-      if (c.phase != Phase::EMPTY && (!validId(c.id) || !memchr(c.message, 0, sizeof(c.message)) ||
+      if (c.phase != Phase::EMPTY && (!validId(c.id) || !memchr(c.arg, 0, sizeof(c.arg)) || !memchr(c.message, 0, sizeof(c.message)) ||
           c.type == CommandType::NONE || static_cast<unsigned>(c.type) > COMMAND_TYPE_MAX ||
           static_cast<unsigned>(c.phase) > 5)) commandsBlocked = true;
     }

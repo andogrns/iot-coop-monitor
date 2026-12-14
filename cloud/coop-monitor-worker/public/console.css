@@ -38,6 +38,27 @@
 .command-actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-top: var(--space-4); }
 .command-actions .small { flex: 1; min-width: 180px; }
 
+/* Demo showcase triggers card (visible only for cloudflare-*-demo devices) */
+.demo-card .card-heading > div { flex: 1; min-width: 0; }
+.demo-card .card-heading > div > .small { margin: 2px 0 0; }
+.demo-controls { display: grid; gap: var(--space-4); margin-top: var(--space-4); }
+.demo-group { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: var(--space-2); }
+.demo-group legend { padding: 0; }
+.demo-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.demo-btn.tone-primary { border-color: var(--accent); color: var(--accent); background: var(--tint); }
+.demo-btn.tone-primary:hover:not(:disabled) { border-color: var(--accent); filter: brightness(0.97); }
+.demo-btn.tone-warn { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
+.demo-btn.tone-danger { border-color: var(--danger); color: var(--danger); background: var(--danger-bg); }
+.demo-inline-forms { display: grid; gap: 8px; }
+.demo-inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.demo-inline-label { font-size: 12px; font-weight: 600; color: var(--sub); min-width: 82px; }
+#demo-controls .demo-inline-form .demo-input {
+  width: 92px; min-width: 0; min-height: 32px; margin-top: 0; padding: 4px 8px; font-size: 13px; flex: 0 0 auto;
+}
+#demo-controls .demo-inline-form .demo-input.wide { flex: 1 1 160px; width: auto; }
+.demo-last-result { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.demo-last-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+
 /* Command history */
 .command-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; max-height: 560px; overflow: auto; }
 .command-list .empty-state { margin: 0; }

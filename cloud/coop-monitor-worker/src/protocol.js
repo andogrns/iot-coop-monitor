@@ -1,8 +1,10 @@
+import { validateDemoCommand } from '../public/demo-commands.js';
 export class ApiError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
 }
 export const DEFAULT_CONFIG = Object.freeze({ mqThresholdMode: 'automatic', manualThresholdMv: null, warningConsecutiveSamples: 3, samplingIntervalSec: 2 });
 export const COMMAND_TYPES = ['CAL_SHOW', 'CAL_EXPORT', 'CAL_START', 'CAL_CANCEL', 'NET_STATUS', 'NET_RECONNECT', 'CONFIG_SHOW', 'RESTART', 'HELP', 'SD_STATUS', 'SD_TAIL', 'SD_FLUSH', 'SD_EJECT', 'SD_MOUNT'];
+export const DEMO_COMMAND_TYPE = 'DEMO_TRIGGER';
 export const TERMINAL = new Set(['completed', 'failed', 'expired', 'uncertain']);
 export const SAMPLE_FIELDS = ['seq', 'uptimeMs', 'sampledAt', 'mqRaw', 'mqMv', 'mqRatio', 'mqThresholdMv', 'ahtTemperatureC', 'humidityPct', 'bmpTemperatureC', 'pressureHpa', 'status', 'configRevision', 'calibrationRevision'];
 const fail = message => { throw new ApiError(400, 'invalid_payload', message); };
@@ -91,10 +93,15 @@ export function validateExchange(value) {
 }
 export function validateCommand(value) {
   const v = object(value, 'command');
-  if (!COMMAND_TYPES.includes(v.type)) fail('Unsupported command');
+  if (!COMMAND_TYPES.includes(v.type) && v.type !== DEMO_COMMAND_TYPE) fail('Unsupported command');
   const args = object(v.args ?? {}, 'args');
   if (v.type === 'CAL_START') {
     if (args.referenceConditionsConfirmed !== true || Object.keys(args).some(k => k !== 'referenceConditionsConfirmed')) fail('CAL_START requires referenceConditionsConfirmed=true');
+  } else if (v.type === DEMO_COMMAND_TYPE) {
+    if (Object.keys(args).some(k => k !== 'command')) fail('DEMO_TRIGGER accepts only args.command');
+    const normalized = validateDemoCommand(args.command);
+    if (!normalized) fail('Unsupported or out-of-range demo trigger command');
+    return { type: v.type, args: { command: normalized }, ttlSec: integer(v.ttlSec ?? 60, 'ttlSec', 15, 300) };
   } else if (Object.keys(args).length) fail('This command takes no arguments');
   return { type: v.type, args, ttlSec: integer(v.ttlSec ?? 60, 'ttlSec', 15, 300) };
 }

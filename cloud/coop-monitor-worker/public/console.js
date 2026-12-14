@@ -6,6 +6,7 @@
 // app.js keeps the shared state (logCursor, formDevice) and decides when these run.
 import { formatDateTime, formatNumber } from './format.js?v=0242141ec619';
 import { badge, confirmDialog, el, emptyState, notice, setRelativeTime } from './ui.js?v=c84da061d886';
+import { DEMO_GROUPS, supportsDemoCommands, validateDemoCommand } from './demo-commands.js?v=3fc74c5aaf7c';
 
 const $ = id => document.getElementById(id);
 
@@ -32,12 +33,13 @@ const GROUPS = [['check', 'Check', 'Read-only reports'], ['calibration', 'Calibr
 // Remote SD commands first shipped in firmware cloudflare-1.2.0; older firmware ignores them and they expire.
 export const SD_COMMANDS_FIRMWARE = 'cloudflare-1.2.0';
 export function supportsSdCommands(version) {
-  const parse = v => /^cloudflare-(\d+)\.(\d+)\.(\d+)$/.exec(String(v ?? ''))?.slice(1).map(Number);
+  const parse = v => /^cloudflare-(\d+)\.(\d+)\.(\d+)(?:-demo)?$/.exec(String(v ?? ''))?.slice(1).map(Number);
   const have = parse(version), need = parse(SD_COMMANDS_FIRMWARE);
   if (!have) return false;
   for (let i = 0; i < 3; i++) if (have[i] !== need[i]) return have[i] > need[i];
   return true;
 }
+export { supportsDemoCommands };
 
 const STATUS = {
   queued: ['Queued', 'info', 'Waiting for the device to pick it up. It expires after 60 seconds if the device does not start it.'],
@@ -54,8 +56,100 @@ const LOG_CAP = 30000;
 export function createConsoleTab({ send, current, connection, reload, now = Date.now }) {
   const form = $('command-form'), select = $('command'), picker = $('command-picker'), submit = $('command-send');
   const logs = $('logs'), commandsList = $('commands');
-  let commandSignature = '', filter = 'all', sdSupported = null;
+  const demoCard = $('demo-controls-card'), demoRoot = $('demo-controls'), demoLast = $('demo-last-result');
+  let commandSignature = '', filter = 'all', sdSupported = null, demoBusy = false;
   const storageNote = el('p', 'command-group-note');
+
+  // ---- Demo showcase triggers card (only shown when a cloudflare-*-demo device is selected) ----
+  async function queueDemoCommand(rawCommand, label) {
+    const d = current(); if (!d || demoBusy) return;
+    const normalized = validateDemoCommand(rawCommand);
+    if (!normalized) { notice('Check the entered value before sending that demo trigger.', 'error'); return; }
+    demoBusy = true;
+    for (const b of demoRoot.querySelectorAll('button')) b.disabled = true;
+    try {
+      await send(`/api/devices/${d.deviceId}/commands`, 'POST', { type: 'DEMO_TRIGGER', args: { command: normalized }, ttlSec: 60 });
+      notice(`Demo trigger queued: ${label || normalized}.`, 'success');
+      await reload();
+    } catch (err) { notice(err.message, 'error'); }
+    finally {
+      demoBusy = false;
+      for (const b of demoRoot.querySelectorAll('button')) b.disabled = false;
+    }
+  }
+  function makeInlineForm({ label, fields, buttonText, build, tip }) {
+    const row = el('form', 'demo-inline-form');
+    row.noValidate = true;
+    const lbl = el('span', 'demo-inline-label', label);
+    row.append(lbl);
+    const inputs = {};
+    for (const f of fields) {
+      let input;
+      if (f.options) {
+        input = el('select', 'demo-input');
+        for (const opt of f.options) { const o = el('option', '', opt); o.value = opt; input.append(o); }
+      } else {
+        input = el('input', 'demo-input');
+        input.type = f.type ?? 'number';
+        if (f.min !== undefined) input.min = String(f.min);
+        if (f.max !== undefined) input.max = String(f.max);
+        if (f.step !== undefined) input.step = String(f.step);
+        if (f.placeholder) input.placeholder = f.placeholder;
+        if (f.value !== undefined) input.value = String(f.value);
+        if (f.maxLength) input.maxLength = f.maxLength;
+        if (f.wide) input.classList.add('wide');
+      }
+      input.setAttribute('aria-label', f.ariaLabel ?? f.placeholder ?? label);
+      inputs[f.name] = input;
+      row.append(input);
+    }
+    const btn = el('button', 'small', buttonText);
+    btn.type = 'submit';
+    if (tip) btn.title = tip;
+    row.append(btn);
+    row.addEventListener('submit', e => {
+      e.preventDefault();
+      const values = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value.trim()]));
+      const cmd = build(values);
+      if (!cmd) { notice(`Enter valid values for ${label}.`, 'error'); return; }
+      queueDemoCommand(cmd, `${label} (${cmd})`);
+    });
+    return row;
+  }
+  if (demoRoot) {
+    for (const group of DEMO_GROUPS) {
+      const section = el('fieldset', 'demo-group');
+      const legend = el('legend', 'section-title', group.title);
+      if (group.hint) legend.append(el('span', 'command-group-hint', ` · ${group.hint}`));
+      section.append(legend);
+      const grid = el('div', 'demo-buttons');
+      for (const b of group.buttons) {
+        const btn = el('button', `small demo-btn${b.tone ? ` tone-${b.tone}` : ''}`, b.label);
+        btn.type = 'button';
+        btn.dataset.demoCommand = b.command;
+        btn.title = `${b.tip} (${b.command})`;
+        btn.addEventListener('click', () => queueDemoCommand(b.command, b.label));
+        grid.append(btn);
+      }
+      section.append(grid);
+      demoRoot.append(section);
+    }
+    const customSection = el('fieldset', 'demo-group');
+    const customLegend = el('legend', 'section-title', 'Custom values & logs');
+    customLegend.append(el('span', 'command-group-hint', ' · Parameterized demo triggers'));
+    customSection.append(customLegend);
+    const forms = el('div', 'demo-inline-forms');
+    forms.append(
+      makeInlineForm({ label: 'Gas mV', fields: [{ name: 'mv', min: 0, max: 3250, step: 1, placeholder: '0–3250', value: '320' }], buttonText: 'Set mV', tip: 'DEMO GAS MV <mv>', build: v => /^\d+$/.test(v.mv) ? `DEMO GAS MV ${v.mv}` : '' }),
+      makeInlineForm({ label: 'Temp / RH', fields: [{ name: 't', min: -40, max: 85, step: 0.1, placeholder: '°C', value: '29.5', ariaLabel: 'Temperature °C' }, { name: 'rh', min: 0, max: 100, step: 0.1, placeholder: '%RH', value: '74', ariaLabel: 'Humidity %' }], buttonText: 'Set env', tip: 'DEMO TEMP <C> <RH>', build: v => v.t && v.rh ? `DEMO TEMP ${v.t} ${v.rh}` : '' }),
+      makeInlineForm({ label: 'Pressure', fields: [{ name: 'p', min: 300, max: 1200, step: 0.1, placeholder: 'hPa', value: '1005.0' }], buttonText: 'Set hPa', tip: 'DEMO PRESSURE <hPa>', build: v => v.p ? `DEMO PRESSURE ${v.p}` : '' }),
+      makeInlineForm({ label: 'Warm-up (s)', fields: [{ name: 'sec', min: 0, max: 3600, step: 1, placeholder: '0–3600', value: '30' }], buttonText: 'Set', tip: 'DEMO WARMUP <sec>', build: v => /^\d+$/.test(v.sec) ? `DEMO WARMUP ${v.sec}` : '' }),
+      makeInlineForm({ label: 'Offline (s)', fields: [{ name: 'sec', min: 5, max: 1800, step: 1, placeholder: '5–1800', value: '35' }], buttonText: 'Go offline', tip: 'DEMO OFFLINE <sec>', build: v => /^\d+$/.test(v.sec) ? `DEMO OFFLINE ${v.sec}` : '' }),
+      makeInlineForm({ label: 'Custom log', fields: [{ name: 'level', options: ['INFO', 'WARN', 'ERROR'], ariaLabel: 'Log level' }, { name: 'msg', type: 'text', placeholder: 'Message for Firmware logs', maxLength: 120, wide: true, ariaLabel: 'Log message' }], buttonText: 'Send log', tip: 'DEMO LOG <LEVEL> <msg>', build: v => v.msg ? `DEMO LOG ${v.level} ${v.msg}` : '' }),
+    );
+    customSection.append(forms);
+    demoRoot.append(customSection);
+  }
 
   // ---- Command picker: described radio cards, the hidden <select id="command"> holds the token ----
   for (const [group, title, hint] of GROUPS) {
@@ -161,14 +255,30 @@ export function createConsoleTab({ send, current, connection, reload, now = Date
   // The backend marks overdue queued commands expired only during maintenance; show them as expired already.
   const effective = c => c.status === 'queued' && Date.parse(c.expires_at) < now() ? 'expired' : c.status;
   function renderCommands(list) {
-    const signature = JSON.stringify(list.map(c => [c.id, effective(c), c.updated_at, c.result?.message]));
+    const signature = JSON.stringify(list.map(c => [c.id, effective(c), c.updated_at, c.args?.command, c.result?.message]));
     if (signature === commandSignature) return;
     commandSignature = signature;
+    if (demoLast) {
+      const latest = list.find(c => c.type === 'DEMO_TRIGGER');
+      if (latest) {
+        const status = effective(latest), [label, tone, tip] = STATUS[status] ?? [status, 'muted', `Status reported: ${status}`];
+        const head = el('div', 'demo-last-head');
+        head.append(el('span', 'small', 'Latest trigger'), el('code', 'command-token', latest.args?.command ?? latest.type), badge(label, tone, tip));
+        demoLast.replaceChildren(head);
+        if (latest.result?.message) demoLast.append(el('pre', 'command-result', latest.result.message));
+        demoLast.hidden = false;
+      } else {
+        demoLast.replaceChildren();
+        demoLast.hidden = true;
+      }
+    }
     if (!list.length) { commandsList.replaceChildren(emptyState('No commands sent yet', 'Commands you send to this device, and its replies, appear here.')); return; }
     commandsList.replaceChildren(...list.map(c => {
       const item = el('li', 'command-item'), head = el('div', 'command-item-head'), name = el('span', 'command-item-name');
       const status = effective(c), [label, tone, tip] = STATUS[status] ?? [status, 'muted', `Status reported: ${status}`];
-      name.append(el('strong', '', COMMANDS[c.type]?.name ?? c.type), el('code', 'command-token', c.type));
+      const title = c.type === 'DEMO_TRIGGER' ? 'Demo trigger' : (COMMANDS[c.type]?.name ?? c.type);
+      const token = c.type === 'DEMO_TRIGGER' && c.args?.command ? c.args.command : c.type;
+      name.append(el('strong', '', title), el('code', 'command-token', token));
       const time = el('span', 'command-item-time small');
       setRelativeTime(time, c.created_at, rel => `Sent ${rel}`);
       time.title = `Sent ${formatDateTime(c.created_at)}${c.updated_at && c.updated_at !== c.created_at ? `\nLast update ${formatDateTime(c.updated_at)}` : ''}`;
@@ -190,9 +300,10 @@ export function createConsoleTab({ send, current, connection, reload, now = Date
       const c = connection(d), hint = $('command-offline');
       hint.hidden = !(c.never || d?.stale);
       syncStorage(d);
+      if (demoCard) demoCard.hidden = !supportsDemoCommands(d?.state?.firmwareVersion);
       hint.textContent = c.never ? 'This device has never connected. A command waits 60 seconds and then expires.' : 'Device is offline. The command waits 60 seconds and then expires.';
       const id = d?.deviceId ?? '';
-      if (logs.dataset.device !== id) { logs.dataset.device = id; commandSignature = ''; commandsList.replaceChildren(); }
+      if (logs.dataset.device !== id) { logs.dataset.device = id; commandSignature = ''; commandsList.replaceChildren(); if (demoLast) { demoLast.replaceChildren(); demoLast.hidden = true; } }
       if (!logs.querySelector('.log-line')) logsEmpty();
     },
   };

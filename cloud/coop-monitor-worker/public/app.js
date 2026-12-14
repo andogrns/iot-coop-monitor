@@ -8,7 +8,7 @@ import { pageCount, pageItems } from './history-pager.js?v=c7136edb1112';
 import { describeStatus, formatBytes, formatDateTime, formatNumber, hasStatus } from './format.js?v=0242141ec619';
 import { formatDate, formatTime } from './format.js?v=0242141ec619';
 import { badge, banner, clearRelativeTime, confirmDialog, el, emptyState, notice, setClock, setRelativeTime } from './ui.js?v=c84da061d886';
-import { createConsoleTab, createSettingsTab } from './console.js?v=589f5fe5d83c';
+import { createConsoleTab, createSettingsTab } from './console.js?v=fe27228846cb';
 import { createAlertsTab } from './alerts.js?v=4e5e1dd39dd2';
 
 // ===== Shared state, API and helpers =====

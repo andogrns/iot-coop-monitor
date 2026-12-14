@@ -12,7 +12,7 @@ Separate demo/showcase firmware for a **second classic ESP32 DevKit (`ESP32-WROO
 - **Fast demo timings (overridable):**
   - Boot warm-up: **15 seconds** (instead of 10 min), adjustable via `DEMO WARMUP <sec>`.
   - Clean-air calibration: **10 s stabilization + 20 s collection** (min 5 samples, 30 s total — instead of 15 min), toggleable to production timing via `DEMO CAL TIMING REAL`.
-- **On-demand USB Serial triggers:** stays in normal live-sensor mode until you send `DEMO ...` commands over USB Serial Monitor (`115200 baud`, **Newline**).
+- **On-demand dashboard & USB Serial triggers:** stays in normal live-sensor mode until you click a trigger in **Dashboard → Console → Demo showcase triggers** (shown exclusively when **Coop Monitor Demo** is selected) or send `DEMO ...` commands over USB Serial Monitor (`115200 baud`, **Newline**).
 - **Board safety guard:** `#if !CONFIG_IDF_TARGET_ESP32` and `esptool --chip esp32` prevent accidentally flashing this sketch onto the field ESP32-C3 SuperMini.
 
 ---
@@ -37,7 +37,9 @@ Separate demo/showcase firmware for a **second classic ESP32 DevKit (`ESP32-WROO
 
 ---
 
-## USB Serial demo commands (`115200 baud`, Newline)
+## Demo triggers (Dashboard Console & USB Serial `115200 baud`, Newline)
+
+Every trigger below can be clicked directly from the **Demo showcase triggers** card on the **Console** tab when **Coop Monitor Demo** is selected (running `cloudflare-*-demo` firmware), or typed over USB Serial Monitor at `115200 baud` (**Newline**). The Demo triggers card is automatically hidden on production devices (`Coop monitor 01`), and the Cloudflare Worker rejects `DEMO_TRIGGER` commands for non-demo firmware.
 
 ### Quick one-command showcase scenes
 | Command | Effect |

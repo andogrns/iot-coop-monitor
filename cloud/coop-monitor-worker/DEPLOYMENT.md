@@ -1,5 +1,11 @@
 # Cloudflare deployment record
 
+**14 December 2026 second rollout (user-requested):** version `fab8976d-f6e2-4bca-a86f-1ef7b2289f7f` replaces `d8026127`. Adds the **Demo showcase triggers** card on the Console tab (visible exclusively for devices running `cloudflare-*-demo` firmware; hidden on production `coop-monitor-01`) and strict backend `DEMO_TRIGGER` allowlist handling (`src/protocol.js`, `src/storage.js`, shared `public/demo-commands.js`, `public/console.js`, `public/console.css`, `public/index.html`, plus `300/hr` console log cap for `-demo` firmware while keeping production at `60/hr`).
+- **Assets:** `demo-commands.js` (new), `console.js`, `console.css`, `app.js`, `index.html` (22 total assets).
+- **Unchanged:** `wrangler.jsonc`, migrations, secrets, bindings, vars, crons, production `COMMAND_TYPES` (14 commands), and `coop-monitor-01` behavior/UI.
+- **Before deploy:** 156/156 Worker tests passed (4 new tests in `scripts/demo-commands.test.mjs`, including firmware parity and non-demo rejection); `version-assets.mjs` updated hashes cleanly.
+- **After deploy:** `/health` ok; 22/22 live assets match local SHA-256; anonymous `/api/snapshot` returns 401; `POST /api/devices/coop-monitor-01/commands` with `DEMO_TRIGGER` rejected with HTTP `400 demo_command_unsupported`; signed-in Chrome E2E against live `COM7` ESP32 (`cloudflare-1.2.0-demo`) passed 16/16 checks (card hidden on `coop-monitor-01`, 40 buttons + 6 inline forms + all 5 SD commands enabled on `coop-monitor-demo`, live button clicks for `DEMO STATUS`/`DEMO SCENE WARNING`/`DEMO THI EMERGENCY`/`DEMO RESET`, inline forms for `Custom log` → live `#logs`, `Gas mV`, and `Offline (s)` receipt + reconnect, desktop light & 390 px dark mobile visual inspection with 0 console/page/HTTP errors and 0 horizontal overflow).
+
 **14 December 2026 rollout (user-authorized):** version `d8026127-e2e8-47e1-940a-abdbe2db98a3` replaces `5100ef57`. Adds `/favicon.svg` and links it in `index.html`, eliminating the browser `/favicon.ico` 404 console error; also accompanies registration of second demo device `coop-monitor-demo` ("Coop Monitor Demo") in production D1 via `POST /api/devices` (`coop-monitor-01` untouched).
 - **Assets:** `favicon.svg` (new) and `index.html`.
 - **Unchanged:** backend `src/`, `wrangler.jsonc`, migrations; no secret, binding, var or cron change.

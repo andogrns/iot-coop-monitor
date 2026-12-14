@@ -802,6 +802,33 @@ void printDemoHelp() {
   Serial.println(F("======================================================================"));
 }
 
+void formatDemoStatus(char *out, size_t size) {
+  uint32_t remWarmup = 0, remOffline = 0;
+  inWarmup(&remWarmup);
+  const bool offline = cloud::demoIsOffline(&remOffline);
+  const auto hc = cloud::demoOverrides();
+  const auto sd = sdbackup::status();
+  const float shownTemp = demo.tempRhActive ? demo.targetTempC : (lastRealReading.ahtValid ? lastRealReading.ahtTemperatureC : NAN);
+  const float shownRh = demo.tempRhActive ? demo.targetRhPct : (lastRealReading.ahtValid ? lastRealReading.humidityPercent : NAN);
+  const float shownPress = demo.pressureActive ? demo.targetPressureHpa : (lastRealReading.bmpValid ? lastRealReading.pressureHpa : NAN);
+  const uint16_t shownGas = demo.gasActive ? demo.gasTargetMv : (demo.mqSim ? static_cast<uint16_t>(lroundf(calibration.valid ? calibration.baselineMv : 180.0f)) : lastRealReading.mqAdcMv);
+  snprintf(out, size,
+      "gas=%s(%u mV); mq_sim=%s; env=%s(%.1fC/%.1f%%); pressure=%s(%.1fhPa); faults=[aht=%d,bmp=%d,adc_high=%d,oled=%d]; warmup_rem_s=%lu; cal=%s(base=%.1f,thr=%.1f); cal_timing=%s; sd=%s; offline=%s(%lus); health=[weak_wifi=%d,low_mem=%d,reset=%s]",
+      demo.gasActive ? "override" : (demo.mqSim ? "sim" : "real"), shownGas, demo.mqSim ? "on" : "off",
+      demo.tempRhActive ? "override" : "real", shownTemp, shownRh,
+      demo.pressureActive ? "override" : "real", shownPress,
+      demo.faultAht ? 1 : 0, demo.faultBmp ? 1 : 0, demo.faultAdcHigh ? 1 : 0, demo.faultOled ? 1 : 0,
+      static_cast<unsigned long>(remWarmup),
+      calibration.valid ? "valid" : "missing",
+      calibration.valid ? calibration.baselineMv : 0.0f,
+      calibration.valid ? warningThreshold() : 0.0f,
+      fastCalTiming ? "fast_10s_20s" : "real_10m_5m",
+      sdbackup::stateName(sd.state),
+      offline ? "on" : "off", static_cast<unsigned long>(remOffline),
+      hc.weakWifi ? 1 : 0, hc.lowMemory ? 1 : 0,
+      hc.resetReasonOverride ? hc.resetReasonOverride : "real");
+}
+
 void printDemoStatus() {
   uint32_t remWarmup = 0, remOffline = 0;
   inWarmup(&remWarmup);
@@ -866,17 +893,29 @@ void setGasWarnTarget() {
   }
 }
 
-bool handleDemoCommand(const char *cmd) {
-  if (strcmp(cmd, "DEMO") == 0 || strcmp(cmd, "DEMO HELP") == 0) { printDemoHelp(); return true; }
+bool handleDemoCommand(const char *cmd, char *reply = nullptr, size_t replySize = 0, bool fromRemote = false) {
+  auto say = [&](const char *text) {
+    if (reply && replySize) snprintf(reply, replySize, "%s", text);
+  };
+  if (strcmp(cmd, "DEMO") == 0 || strcmp(cmd, "DEMO HELP") == 0) {
+    printDemoHelp();
+    say("Demo command list printed to USB Serial");
+    return true;
+  }
   if (strncmp(cmd, "DEMO ", 5) != 0) return false;
   const char *arg = cmd + 5;
 
-  if (!strcmp(arg, "STATUS")) { printDemoStatus(); return true; }
+  if (!strcmp(arg, "STATUS")) {
+    printDemoStatus();
+    if (reply && replySize) formatDemoStatus(reply, replySize);
+    return true;
+  }
   if (!strcmp(arg, "RESET")) {
     clearAllDemoOverrides();
     cloud::log("info", "Demo reset: returned to live real hardware readings");
     Serial.println("@DEMO,RESET,all_overrides_cleared");
     printDemoStatus();
+    say("All demo overrides cleared; returned to normal operation");
     return true;
   }
 
@@ -894,6 +933,7 @@ bool handleDemoCommand(const char *cmd) {
     cloud::log("info", "Demo scene: normal monitoring");
     Serial.println("@DEMO,SCENE,NORMAL");
     printDemoStatus();
+    say("Demo scene NORMAL active (warm-up cleared, calibrated, overrides reset)");
     return true;
   }
   if (!strcmp(arg, "SCENE WARNING")) {
@@ -903,6 +943,7 @@ bool handleDemoCommand(const char *cmd) {
     setGasWarnTarget();
     cloud::log("warn", "Demo scene: sustained gas rise above threshold");
     Serial.println("@DEMO,SCENE,WARNING");
+    if (reply && replySize) snprintf(reply, replySize, "Demo scene WARNING active: MQ pinned to %u mV (threshold %.1f mV)", demo.gasTargetMv, warningThreshold());
     return true;
   }
   if (!strcmp(arg, "SCENE HEAT")) {
@@ -914,6 +955,7 @@ bool handleDemoCommand(const char *cmd) {
     demo.targetRhPct = 78.0f;
     cloud::log("warn", "Demo scene: high coop heat stress (THI Emergency ~85.0)");
     Serial.println("@DEMO,SCENE,HEAT,temp_c=31.5,rh_pct=78.0,thi_est=85.0");
+    say("Demo scene HEAT active: 31.5 C, 78 %RH (THI ~85.0, Emergency)");
     return true;
   }
   if (!strcmp(arg, "SCENE FAULT")) {
@@ -923,6 +965,7 @@ bool handleDemoCommand(const char *cmd) {
     cloud::demoSetWeakWifi(true);
     cloud::log("error", "Demo scene: AHT20 fault, SD error, weak Wi-Fi (warning guard active)");
     Serial.println("@DEMO,SCENE,FAULT");
+    say("Demo scene FAULT active: AHT_ERROR, SD error, weak Wi-Fi (-82 dBm)");
     return true;
   }
   if (!strcmp(arg, "SCENE WARMUP")) {
@@ -930,6 +973,7 @@ bool handleDemoCommand(const char *cmd) {
     warningStreak = 0;
     cloud::log("info", "Demo scene: 30 s sensor warm-up guard active");
     Serial.println("@DEMO,SCENE,WARMUP,seconds=30");
+    say("Demo scene WARMUP active for 30 seconds (gas warnings paused)");
     return true;
   }
   if (!strcmp(arg, "SCENE UNCALIBRATED")) {
@@ -938,11 +982,18 @@ bool handleDemoCommand(const char *cmd) {
     clearCalibration();
     cloud::log("warn", "Demo scene: calibration cleared (CAL_MISSING guard)");
     Serial.println("@DEMO,SCENE,UNCALIBRATED");
+    say("Demo scene UNCALIBRATED active: calibration cleared (CAL_MISSING)");
     return true;
   }
 
   // ---- Gas triggers ----
-  if (!strcmp(arg, "GAS WARN")) { setGasWarnTarget(); return true; }
+  if (!strcmp(arg, "GAS WARN")) {
+    setGasWarnTarget();
+    if (reply && replySize) snprintf(reply, replySize, "MQ pinned to %u mV (active threshold %.1f mV; calibrated=%s)",
+                                     demo.gasTargetMv, isfinite(warningThreshold()) ? warningThreshold() : 0.0f,
+                                     calibration.valid ? "yes" : "no");
+    return true;
+  }
   if (!strcmp(arg, "GAS APPROACH")) {
     float thr = warningThreshold();
     if (!isfinite(thr)) thr = 207.0f;
@@ -951,6 +1002,7 @@ bool handleDemoCommand(const char *cmd) {
     demo.gasTargetMv = static_cast<uint16_t>(lroundf(thr * 0.94f));
     demo.gasJitter = true;
     Serial.printf("@DEMO,GAS,APPROACH,target_mv=%u,threshold_mv=%.1f\n", demo.gasTargetMv, thr);
+    if (reply && replySize) snprintf(reply, replySize, "MQ set to %u mV (94%% of %.1f mV threshold)", demo.gasTargetMv, thr);
     return true;
   }
   if (!strcmp(arg, "GAS CLEAN")) {
@@ -959,11 +1011,13 @@ bool handleDemoCommand(const char *cmd) {
     demo.gasTargetMv = static_cast<uint16_t>(lroundf(calibration.valid ? calibration.baselineMv : 180.0f));
     demo.gasJitter = true;
     Serial.printf("@DEMO,GAS,CLEAN,target_mv=%u\n", demo.gasTargetMv);
+    if (reply && replySize) snprintf(reply, replySize, "MQ set to clean baseline %u mV", demo.gasTargetMv);
     return true;
   }
   if (!strcmp(arg, "GAS REAL") || !strcmp(arg, "GAS OFF")) {
     demo.gasActive = false; demo.faultAdcHigh = false;
     Serial.printf("@DEMO,GAS,%s\n", demo.mqSim ? "SIM_BASELINE" : "REAL");
+    say(demo.mqSim ? "Gas override cleared (using persisted MQ SIM baseline)" : "Gas override cleared (using physical GPIO34 ADC)");
     return true;
   }
   if (!strcmp(arg, "MQ SIM ON")) {
@@ -971,6 +1025,7 @@ bool handleDemoCommand(const char *cmd) {
     demo.gasActive = false; demo.faultAdcHigh = false;
     cloud::log("info", "Demo mode: simulated clean-air MQ baseline enabled (persisted)");
     Serial.println("@DEMO,MQ_SIM,ON,saved_to_nvs");
+    say("Simulated clean-air MQ baseline enabled and saved to NVS");
     return true;
   }
   if (!strcmp(arg, "MQ SIM OFF")) {
@@ -978,16 +1033,18 @@ bool handleDemoCommand(const char *cmd) {
     demo.gasActive = false; demo.faultAdcHigh = false;
     cloud::log("info", "Demo mode: real hardware MQ-135 ADC enabled (persisted)");
     Serial.println("@DEMO,MQ_SIM,OFF,saved_to_nvs");
+    say("Physical GPIO34 MQ-135 ADC enabled and saved to NVS");
     return true;
   }
   if (!strncmp(arg, "GAS MV ", 7)) {
     uint32_t mv = 0;
-    if (!parseUnsigned(arg + 7, mv) || mv > 3250) { Serial.println("@DEMO,ERROR,USE_0_TO_3250_MV"); return true; }
+    if (!parseUnsigned(arg + 7, mv) || mv > 3250) { Serial.println("@DEMO,ERROR,USE_0_TO_3250_MV"); return false; }
     demo.faultAdcHigh = false;
     demo.gasActive = true;
     demo.gasTargetMv = static_cast<uint16_t>(mv);
     demo.gasJitter = false;
     Serial.printf("@DEMO,GAS,MV,%u\n", demo.gasTargetMv);
+    if (reply && replySize) snprintf(reply, replySize, "MQ ADC pinned to %u mV", demo.gasTargetMv);
     return true;
   }
 
@@ -995,21 +1052,25 @@ bool handleDemoCommand(const char *cmd) {
   if (!strcmp(arg, "THI COMFORT")) {
     demo.faultAht = false; demo.tempRhActive = true; demo.targetTempC = 21.5f; demo.targetRhPct = 55.0f;
     Serial.println("@DEMO,THI,COMFORT,temp_c=21.5,rh_pct=55.0,thi_est=67.6");
+    say("THI set to Comfort (21.5 C, 55 %RH, THI ~67.6)");
     return true;
   }
   if (!strcmp(arg, "THI ALERT")) {
     demo.faultAht = false; demo.tempRhActive = true; demo.targetTempC = 24.8f; demo.targetRhPct = 68.0f;
     Serial.println("@DEMO,THI,ALERT,temp_c=24.8,rh_pct=68.0,thi_est=73.4");
+    say("THI set to Alert (24.8 C, 68 %RH, THI ~73.4)");
     return true;
   }
   if (!strcmp(arg, "THI DANGER")) {
     demo.faultAht = false; demo.tempRhActive = true; demo.targetTempC = 28.0f; demo.targetRhPct = 72.0f;
     Serial.println("@DEMO,THI,DANGER,temp_c=28.0,rh_pct=72.0,thi_est=78.6");
+    say("THI set to Danger (28.0 C, 72 %RH, THI ~78.6)");
     return true;
   }
   if (!strcmp(arg, "THI EMERGENCY")) {
     demo.faultAht = false; demo.tempRhActive = true; demo.targetTempC = 31.5f; demo.targetRhPct = 78.0f;
     Serial.println("@DEMO,THI,EMERGENCY,temp_c=31.5,rh_pct=78.0,thi_est=85.0");
+    say("THI set to Emergency (31.5 C, 78 %RH, THI ~85.0)");
     return true;
   }
   if (!strncmp(arg, "TEMP ", 5)) {
@@ -1017,51 +1078,56 @@ bool handleDemoCommand(const char *cmd) {
     if (sscanf(arg + 5, "%f %f", &t, &rh) != 2 || !isfinite(t) || !isfinite(rh) ||
         t < -40.0f || t > 85.0f || rh < 0.0f || rh > 100.0f) {
       Serial.println("@DEMO,ERROR,USE_DEMO_TEMP_<C>_<RH>");
-      return true;
+      return false;
     }
     demo.faultAht = false; demo.tempRhActive = true; demo.targetTempC = t; demo.targetRhPct = rh;
     const float tf = 1.8f * t + 32.0f;
     const float thiVal = tf - (0.55f - 0.0055f * rh) * (tf - 58.0f);
     Serial.printf("@DEMO,TEMP,temp_c=%.2f,rh_pct=%.2f,thi_est=%.1f\n", t, rh, thiVal);
+    if (reply && replySize) snprintf(reply, replySize, "Environment set to %.1f C, %.1f %%RH (THI ~%.1f)", t, rh, thiVal);
     return true;
   }
   if (!strncmp(arg, "PRESSURE ", 9)) {
     float p = NAN;
     if (!parseNumber(arg + 9, p) || p < 300.0f || p > 1200.0f) {
       Serial.println("@DEMO,ERROR,USE_DEMO_PRESSURE_300_TO_1200");
-      return true;
+      return false;
     }
     demo.faultBmp = false; demo.pressureActive = true; demo.targetPressureHpa = p;
     Serial.printf("@DEMO,PRESSURE,hpa=%.2f\n", p);
+    if (reply && replySize) snprintf(reply, replySize, "BMP280 pressure set to %.1f hPa", p);
     return true;
   }
   if (!strcmp(arg, "ENV REAL") || !strcmp(arg, "ENV OFF")) {
     demo.tempRhActive = false; demo.pressureActive = false;
     Serial.println("@DEMO,ENV,REAL");
+    say("Environment overrides cleared; using physical AHT20 and BMP280");
     return true;
   }
 
   // ---- Fault injection & recovery ----
-  if (!strcmp(arg, "FAULT AHT")) { demo.faultAht = true; Serial.println("@DEMO,FAULT,AHT_ON"); return true; }
-  if (!strcmp(arg, "FAULT BMP")) { demo.faultBmp = true; Serial.println("@DEMO,FAULT,BMP_ON"); return true; }
-  if (!strcmp(arg, "FAULT ADC_HIGH")) { demo.faultAdcHigh = true; Serial.println("@DEMO,FAULT,ADC_HIGH_ON"); return true; }
-  if (!strcmp(arg, "FAULT OLED")) { demo.faultOled = true; Serial.println("@DEMO,FAULT,OLED_ON"); return true; }
+  if (!strcmp(arg, "FAULT AHT")) { demo.faultAht = true; Serial.println("@DEMO,FAULT,AHT_ON"); say("AHT20 fault injected (AHT_ERROR; gas warnings paused)"); return true; }
+  if (!strcmp(arg, "FAULT BMP")) { demo.faultBmp = true; Serial.println("@DEMO,FAULT,BMP_ON"); say("BMP280 fault injected (BMP_ERROR; gas warnings paused)"); return true; }
+  if (!strcmp(arg, "FAULT ADC_HIGH")) { demo.faultAdcHigh = true; Serial.println("@DEMO,FAULT,ADC_HIGH_ON"); say("MQ ADC high fault injected (2480 mV; gas warnings paused)"); return true; }
+  if (!strcmp(arg, "FAULT OLED")) { demo.faultOled = true; Serial.println("@DEMO,FAULT,OLED_ON"); say("OLED_ERROR status flag injected"); return true; }
   if (!strcmp(arg, "FAULT RECOVER") || !strcmp(arg, "FAULT NONE") || !strcmp(arg, "FAULT OFF")) {
     if (demo.faultAht) ++demo.simAhtRecovered;
     if (demo.faultBmp) ++demo.simBmpRecovered;
     demo.faultAht = false; demo.faultBmp = false; demo.faultAdcHigh = false; demo.faultOled = false;
     cloud::log("info", "Demo trigger: simulated sensor faults cleared (recovered)");
     Serial.println("@DEMO,FAULT,RECOVERED");
+    say("Simulated sensor faults cleared and recovery counters incremented");
     return true;
   }
 
   // ---- Warm-up & Calibration ----
   if (!strncmp(arg, "WARMUP ", 7)) {
     uint32_t sec = 0;
-    if (!parseUnsigned(arg + 7, sec) || sec > 3600) { Serial.println("@DEMO,ERROR,USE_0_TO_3600_SEC"); return true; }
+    if (!parseUnsigned(arg + 7, sec) || sec > 3600) { Serial.println("@DEMO,ERROR,USE_0_TO_3600_SEC"); return false; }
     warmupEndUptimeMs = cloud::uptimeMs() + static_cast<uint64_t>(sec) * 1000ULL;
     if (sec > 0) warningStreak = 0;
     Serial.printf("@DEMO,WARMUP,remaining_s=%lu\n", static_cast<unsigned long>(sec));
+    if (reply && replySize) snprintf(reply, replySize, sec ? "Warm-up guard active for %lu seconds" : "Warm-up completed immediately", static_cast<unsigned long>(sec));
     return true;
   }
   if (!strcmp(arg, "CAL SEED")) {
@@ -1069,57 +1135,78 @@ bool handleDemoCommand(const char *cmd) {
       cloud::log("info", "Demo trigger: clean-air calibration seeded");
       Serial.println("@DEMO,CAL,SEEDED");
       exportCalibration();
-    } else Serial.println("@DEMO,ERROR,CAL_SEED_FAILED");
-    return true;
+      if (reply && replySize) snprintf(reply, replySize, "Calibration seeded: baseline %.1f mV, automatic threshold %.1f mV", calibration.baselineMv, calibration.thresholdMv);
+      return true;
+    }
+    Serial.println("@DEMO,ERROR,CAL_SEED_FAILED");
+    say("Calibration seed failed");
+    return false;
   }
   if (!strcmp(arg, "CAL CLEAR")) {
     clearCalibration();
     cloud::log("warn", "Demo trigger: calibration cleared (CAL_MISSING)");
     Serial.println("@DEMO,CAL,CLEARED");
+    say("Stored calibration cleared (CAL_MISSING)");
     return true;
   }
   if (!strcmp(arg, "CAL TIMING FAST")) {
     fastCalTiming = true;
     Serial.println("@DEMO,CAL,TIMING,FAST,stabilize_s=10,collect_s=20,min_samples=5");
+    say("Calibration timing set to FAST (10 s settle + 20 s collect, min 5 samples)");
     return true;
   }
   if (!strcmp(arg, "CAL TIMING REAL")) {
     fastCalTiming = false;
     Serial.println("@DEMO,CAL,TIMING,REAL,stabilize_s=600,collect_s=300,min_samples=60");
+    say("Calibration timing set to REAL (10 min settle + 5 min collect, min 60 samples)");
     return true;
   }
 
   // ---- Virtual SD ----
-  if (!strcmp(arg, "SD OK")) { sdbackup::demoRecover(); Serial.println("@DEMO,SD,OK"); return true; }
-  if (!strcmp(arg, "SD ERROR")) { sdbackup::demoInjectError(false); Serial.println("@DEMO,SD,ERROR"); return true; }
-  if (!strcmp(arg, "SD VERIFY_ERR")) { sdbackup::demoInjectError(true); Serial.println("@DEMO,SD,VERIFY_ERR"); return true; }
-  if (!strcmp(arg, "SD ABSENT")) { sdbackup::demoInjectAbsent(); Serial.println("@DEMO,SD,ABSENT"); return true; }
+  if (!strcmp(arg, "SD OK")) { sdbackup::demoRecover(); Serial.println("@DEMO,SD,OK"); say("Simulated SD card recovered (state=ok)"); return true; }
+  if (!strcmp(arg, "SD ERROR")) { sdbackup::demoInjectError(false); Serial.println("@DEMO,SD,ERROR"); say("Simulated SD write error injected (state=error)"); return true; }
+  if (!strcmp(arg, "SD VERIFY_ERR")) { sdbackup::demoInjectError(true); Serial.println("@DEMO,SD,VERIFY_ERR"); say("Simulated SD verify error injected (state=error)"); return true; }
+  if (!strcmp(arg, "SD ABSENT")) { sdbackup::demoInjectAbsent(); Serial.println("@DEMO,SD,ABSENT"); say("Simulated SD absent injected (state=absent)"); return true; }
 
   // ---- Offline / Queue Drain ----
-  if (!strcmp(arg, "OFFLINE ON")) { cloud::demoSetOffline(true, 0); Serial.println("@DEMO,OFFLINE,ON"); return true; }
-  if (!strcmp(arg, "OFFLINE OFF")) { cloud::demoSetOffline(false, 0); Serial.println("@DEMO,OFFLINE,OFF"); return true; }
+  if (!strcmp(arg, "OFFLINE ON")) {
+    cloud::demoSetOffline(true, 0, fromRemote ? 3000 : 0);
+    Serial.println("@DEMO,OFFLINE,ON");
+    say(fromRemote ? "Going offline in 3 s (indefinite until USB DEMO OFFLINE OFF)" : "Offline simulation ON");
+    return true;
+  }
+  if (!strcmp(arg, "OFFLINE OFF")) {
+    cloud::demoSetOffline(false, 0);
+    Serial.println("@DEMO,OFFLINE,OFF");
+    say("Offline simulation ended; draining queued readings");
+    return true;
+  }
   if (!strncmp(arg, "OFFLINE ", 8)) {
     uint32_t sec = 0;
-    if (!parseUnsigned(arg + 8, sec) || sec < 5 || sec > 1800) { Serial.println("@DEMO,ERROR,USE_5_TO_1800_SEC_OR_ON_OFF"); return true; }
-    cloud::demoSetOffline(true, sec);
+    if (!parseUnsigned(arg + 8, sec) || sec < 5 || sec > 1800) { Serial.println("@DEMO,ERROR,USE_5_TO_1800_SEC_OR_ON_OFF"); return false; }
+    cloud::demoSetOffline(true, sec, fromRemote ? 3000 : 0);
     Serial.printf("@DEMO,OFFLINE,ON,auto_restore_s=%lu\n", static_cast<unsigned long>(sec));
+    if (reply && replySize) snprintf(reply, replySize, fromRemote
+        ? "Going offline in 3 s for %lu s; queued readings will drain automatically on reconnect"
+        : "Offline simulation active for %lu s", static_cast<unsigned long>(sec));
     return true;
   }
 
   // ---- Device Health & Custom Console Logs ----
-  if (!strcmp(arg, "HEALTH WEAK_WIFI")) { cloud::demoSetWeakWifi(true); Serial.println("@DEMO,HEALTH,WEAK_WIFI,-82dBm"); return true; }
-  if (!strcmp(arg, "HEALTH LOW_MEM")) { cloud::demoSetLowMemory(true); Serial.println("@DEMO,HEALTH,LOW_MEM"); return true; }
-  if (!strcmp(arg, "HEALTH BROWNOUT")) { cloud::demoSetResetReasonOverride("brownout"); Serial.println("@DEMO,HEALTH,RESET_BROWNOUT"); return true; }
-  if (!strcmp(arg, "HEALTH PANIC")) { cloud::demoSetResetReasonOverride("panic"); Serial.println("@DEMO,HEALTH,RESET_PANIC"); return true; }
-  if (!strcmp(arg, "HEALTH UPLOAD_FAIL")) { cloud::demoAddUploadFailure(); Serial.println("@DEMO,HEALTH,UPLOAD_FAIL_INCREMENTED"); return true; }
-  if (!strcmp(arg, "HEALTH NORMAL")) { cloud::demoClearOverrides(); Serial.println("@DEMO,HEALTH,NORMAL"); return true; }
+  if (!strcmp(arg, "HEALTH WEAK_WIFI")) { cloud::demoSetWeakWifi(true); Serial.println("@DEMO,HEALTH,WEAK_WIFI,-82dBm"); say("Device health override: weak Wi-Fi (-82 dBm)"); return true; }
+  if (!strcmp(arg, "HEALTH LOW_MEM")) { cloud::demoSetLowMemory(true); Serial.println("@DEMO,HEALTH,LOW_MEM"); say("Device health override: low free memory & fragmented heap"); return true; }
+  if (!strcmp(arg, "HEALTH BROWNOUT")) { cloud::demoSetResetReasonOverride("brownout"); Serial.println("@DEMO,HEALTH,RESET_BROWNOUT"); say("Device health override: resetReason=brownout"); return true; }
+  if (!strcmp(arg, "HEALTH PANIC")) { cloud::demoSetResetReasonOverride("panic"); Serial.println("@DEMO,HEALTH,RESET_PANIC"); say("Device health override: resetReason=panic"); return true; }
+  if (!strcmp(arg, "HEALTH UPLOAD_FAIL")) { cloud::demoAddUploadFailure(); Serial.println("@DEMO,HEALTH,UPLOAD_FAIL_INCREMENTED"); say("Upload failure counter incremented"); return true; }
+  if (!strcmp(arg, "HEALTH NORMAL")) { cloud::demoClearOverrides(); Serial.println("@DEMO,HEALTH,NORMAL"); say("Device health overrides cleared"); return true; }
 
-  if (!strncmp(arg, "LOG INFO ", 9)) { cloud::log("info", arg + 9); Serial.println("@DEMO,LOG,INFO_QUEUED"); return true; }
-  if (!strncmp(arg, "LOG WARN ", 9)) { cloud::log("warn", arg + 9); Serial.println("@DEMO,LOG,WARN_QUEUED"); return true; }
-  if (!strncmp(arg, "LOG ERROR ", 10)) { cloud::log("error", arg + 10); Serial.println("@DEMO,LOG,ERROR_QUEUED"); return true; }
+  if (!strncmp(arg, "LOG INFO ", 9)) { cloud::log("info", arg + 9); Serial.println("@DEMO,LOG,INFO_QUEUED"); say("INFO log line queued"); return true; }
+  if (!strncmp(arg, "LOG WARN ", 9)) { cloud::log("warn", arg + 9); Serial.println("@DEMO,LOG,WARN_QUEUED"); say("WARN log line queued"); return true; }
+  if (!strncmp(arg, "LOG ERROR ", 10)) { cloud::log("error", arg + 10); Serial.println("@DEMO,LOG,ERROR_QUEUED"); say("ERROR log line queued"); return true; }
 
   Serial.println("@DEMO,ERROR,UNKNOWN_DEMO_COMMAND_TYPE_DEMO_HELP");
-  return true;
+  say("Unknown or invalid demo command");
+  return false;
 }
 
 void processRemoteCommands() {
@@ -1176,7 +1263,14 @@ void processRemoteCommands() {
       break;
     case CommandType::HELP:
       cloud::commandResult(command.id, Phase::COMPLETED,
-                           "Supported: CAL_SHOW CAL_EXPORT CAL_START CAL_CANCEL NET_STATUS NET_RECONNECT CONFIG_SHOW RESTART SD_STATUS SD_TAIL SD_FLUSH SD_EJECT SD_MOUNT HELP. Wi-Fi credentials, cloud token, calibration import and DEMO triggers are USB-only.");
+                           "Supported: CAL_SHOW CAL_EXPORT CAL_START CAL_CANCEL NET_STATUS NET_RECONNECT CONFIG_SHOW RESTART SD_STATUS SD_TAIL SD_FLUSH SD_EJECT SD_MOUNT DEMO_TRIGGER HELP. Wi-Fi credentials, cloud token and calibration import are USB-only.");
+      break;
+    case CommandType::DEMO_TRIGGER:
+      if (handleDemoCommand(command.arg, result, sizeof(result), true)) {
+        cloud::commandResult(command.id, Phase::COMPLETED, result[0] ? result : "Demo trigger applied");
+      } else {
+        cloud::commandResult(command.id, Phase::FAILED, result[0] ? result : "Invalid demo trigger command");
+      }
       break;
     case CommandType::SD_STATUS:
       sdbackup::statusText(result, sizeof(result), "; ");
@@ -1229,7 +1323,7 @@ void processRemoteCommands() {
 }
 
 void handleCommand(char *command) {
-  if (handleDemoCommand(command)) {}
+  if (strcmp(command, "DEMO") == 0 || strncmp(command, "DEMO ", 5) == 0) handleDemoCommand(command);
   else if (strcmp(command, "MQ CHECK") == 0) checkMqAdc();
   else if (strcmp(command, "SENSOR STATUS") == 0) sensorStatus();
   else if (strncmp(command, "I2C RATE ", 9) == 0) setDiagnosticI2cRate(command + 9);

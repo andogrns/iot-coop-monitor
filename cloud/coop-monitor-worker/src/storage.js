@@ -1,4 +1,5 @@
-import { ApiError, DEFAULT_CONFIG, id, integer, validateConfig, validateCommand, mergeSamples, packSample, unpackSample, canTransition } from './protocol.js';
+import { ApiError, DEFAULT_CONFIG, DEMO_COMMAND_TYPE, id, integer, validateConfig, validateCommand, mergeSamples, packSample, unpackSample, canTransition } from './protocol.js';
+import { supportsDemoCommands } from '../public/demo-commands.js';
 import { sha256 } from './auth.js';
 import { historyPage } from './history-pages.js';
 const iso = ms => new Date(ms).toISOString();
@@ -51,12 +52,13 @@ export async function exchange(env, device, body) {
   const acceptedLogs = [], droppedLogs = [];
   if (!paused && body.logs.length) {
     const recent = await stmt(db, 'SELECT COUNT(*) AS n FROM device_logs WHERE device_id = ? AND received_at >= ?', body.deviceId, iso(now - 3600000)).first();
-    let budget = Math.max(0, 60 - recent.n);
+    const logLimit = supportsDemoCommands(body.state.firmwareVersion) ? 300 : 60;
+    let budget = Math.max(0, logLimit - recent.n);
     for (const log of body.logs) {
       const existing = await stmt(db, 'SELECT seq FROM device_logs WHERE device_id = ? AND boot_id = ? AND seq = ?', body.deviceId, body.bootId, log.seq).first();
       if (existing) acceptedLogs.push({ ...log, duplicate: true });
       else if (budget > 0) { acceptedLogs.push(log); budget--; }
-      else droppedLogs.push({ bootId: body.bootId, seq: log.seq, reason: 'console_rate_limit_60_per_hour' });
+      else droppedLogs.push({ bootId: body.bootId, seq: log.seq, reason: `console_rate_limit_${logLimit}_per_hour` });
     }
   }
   const resultUpdates = [], ackedResults = [], rejectedResults = [];
@@ -191,12 +193,17 @@ export async function enqueueCommand(env, deviceId, body) {
   id(deviceId); const value = validateCommand(body), now = Date.now(), commandId = crypto.randomUUID();
   const device = await stmt(env.DB, 'SELECT device_id FROM devices WHERE device_id=?', deviceId).first();
   if (!device) throw new ApiError(404, 'device_not_found', 'Device is not registered');
+  if (value.type === DEMO_COMMAND_TYPE) {
+    const block = await stmt(env.DB, 'SELECT state_json FROM reading_windows WHERE device_id=? AND state_json IS NOT NULL ORDER BY block_id DESC LIMIT 1', deviceId).first();
+    const fw = block ? JSON.parse(block.state_json)?.firmwareVersion : null;
+    if (!supportsDemoCommands(fw)) throw new ApiError(400, 'demo_command_unsupported', 'Demo triggers require a device running demo firmware (cloudflare-*-demo)');
+  }
   const active = await stmt(env.DB, "SELECT COUNT(*) AS n FROM commands WHERE device_id=? AND status IN ('queued','accepted','running') AND (status<>'queued' OR expires_at>?)", deviceId, iso(now)).first();
   if (active.n >= 10) throw new ApiError(409, 'command_queue_full', 'Wait for pending commands');
   await stmt(env.DB, 'INSERT INTO commands(command_id,device_id,type,args_json,created_at,expires_at,status,updated_at) VALUES (?,?,?,?,?,?,?,?)', commandId, deviceId, value.type, JSON.stringify(value.args), iso(now), iso(now + value.ttlSec * 1000), 'queued', iso(now)).run();
   return { id: commandId, ...value, status: 'queued', expiresAt: iso(now + value.ttlSec * 1000) };
 }
-export async function commandHistory(env, deviceId) { id(deviceId); return (await stmt(env.DB, 'SELECT command_id AS id,type,status,created_at,expires_at,updated_at,result_json FROM commands WHERE device_id=? ORDER BY created_at DESC LIMIT 100', deviceId).all()).results.map(c => ({ ...c, result: c.result_json ? JSON.parse(c.result_json) : null, result_json: undefined })); }
+export async function commandHistory(env, deviceId) { id(deviceId); return (await stmt(env.DB, 'SELECT command_id AS id,type,args_json,status,created_at,expires_at,updated_at,result_json FROM commands WHERE device_id=? ORDER BY created_at DESC LIMIT 100', deviceId).all()).results.map(c => ({ ...c, args: c.args_json ? JSON.parse(c.args_json) : {}, args_json: undefined, result: c.result_json ? JSON.parse(c.result_json) : null, result_json: undefined })); }
 export async function registerDevice(env, body) {
   const deviceId = id(body.deviceId), label = typeof body.label === 'string' ? body.label.slice(0, 80) : deviceId;
   if (typeof body.token !== 'string' || !/^[a-f0-9]{64}$/.test(body.token)) throw new ApiError(400, 'invalid_device_token', 'Use a random 32-byte token encoded as 64 lowercase hex characters');

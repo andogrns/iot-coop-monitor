@@ -19,7 +19,7 @@ test('the firmware allowlist matches the Worker allowlist', async () => {
 
 test('SD commands are offered only to firmware that can run them', () => {
   assert.equal(SD_COMMANDS_FIRMWARE, 'cloudflare-1.2.0');
-  for (const v of ['cloudflare-1.2.0', 'cloudflare-1.2.1', 'cloudflare-1.10.0', 'cloudflare-2.0.0']) assert.equal(supportsSdCommands(v), true, v);
+  for (const v of ['cloudflare-1.2.0', 'cloudflare-1.2.0-demo', 'cloudflare-1.2.1', 'cloudflare-1.10.0', 'cloudflare-2.0.0']) assert.equal(supportsSdCommands(v), true, v);
   for (const v of ['cloudflare-1.1.0', 'cloudflare-1.0.4', 'cloudflare-0.9.9', 'unknown', '', null, undefined, 'cloudflare-1.2', 'other-9.9.9']) assert.equal(supportsSdCommands(v), false, String(v));
   assert.deepEqual(Object.entries(COMMANDS).filter(([, c]) => c.group === 'storage').map(([t]) => t), ['SD_STATUS', 'SD_TAIL', 'SD_FLUSH', 'SD_MOUNT', 'SD_EJECT']);
 });
