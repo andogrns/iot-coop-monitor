@@ -18,6 +18,7 @@
 /cloud/coop-monitor-worker/worker-configuration.d.ts
 /firmware/coop_monitor/dashboard.local.json
 /firmware/coop_monitor/cloud.local.json
+/firmware/coop_monitor_demo/dashboard.demo.local.json
 
 # Arduino build output (compiled binaries, sdkconfig)
 /firmware/*/build/

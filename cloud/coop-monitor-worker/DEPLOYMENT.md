@@ -1,5 +1,12 @@
 # Cloudflare deployment record
 
+**14 December 2026 rollout (user-authorized):** version `d8026127-e2e8-47e1-940a-abdbe2db98a3` replaces `5100ef57`. Adds `/favicon.svg` and links it in `index.html`, eliminating the browser `/favicon.ico` 404 console error; also accompanies registration of second demo device `coop-monitor-demo` ("Coop Monitor Demo") in production D1 via `POST /api/devices` (`coop-monitor-01` untouched).
+- **Assets:** `favicon.svg` (new) and `index.html`.
+- **Unchanged:** backend `src/`, `wrangler.jsonc`, migrations; no secret, binding, var or cron change.
+- **Before deploy:** 152/152 Worker tests passed; `version-assets.mjs` 0 changes.
+- **Wrangler:** 2 assets uploaded, 19 already present (21 total).
+- **After deploy:** `/health` ok; 21/21 live assets match local SHA-256; anonymous `/api/snapshot` returns 401; authenticated headless Chrome verified all 5 tabs on live `coop-monitor-demo` (0 page errors, 0 console errors, 0 HTTP ≥ 400 requests, 0 mobile overflow at 390 px, live `GAS_WARNING` banner + recovery, all 5 SD Console commands enabled, `coop-monitor-01` untouched).
+
 **1 December 2026 second rollout (user-requested):** version `5100ef57-206e-4b0a-ace8-e2c626ece048` replaces `1d1bfd0b`. The Overview trend shows the last available data when no new readings arrive (device offline, uploads paused) instead of an empty window.
 - **Assets:** `trends.js`, plus the `?v=` hash updates in `app.js` and `index.html`.
 - **Unchanged:** backend `src/`, `wrangler.jsonc`, migrations; no secret, binding, var or cron change.

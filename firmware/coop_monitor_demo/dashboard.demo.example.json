@@ -1,0 +1,7 @@
+{
+  "backend": "cloudflare",
+  "protocolVersion": 1,
+  "deviceId": "coop-monitor-demo",
+  "endpoint": "https://coop-monitor-worker.coop-monitor-worker.workers.dev/api/device/exchange",
+  "token": "REPLACE_WITH_THE_REGISTERED_DEMO_DEVICE_TOKEN"
+}
