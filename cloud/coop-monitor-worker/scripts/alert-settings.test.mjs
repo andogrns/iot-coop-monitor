@@ -45,6 +45,9 @@ test('templates: variables, unknown names, durations and the fixed scope footer'
   const vars = messageVariables({ device: { device_id: 'coop-1', label: 'Coop' }, reading: { time: NOW, mqMv: 811.6, mqThresholdMv: 760, mqRatio: 1.214, ahtTemperatureC: 28.44, humidityPct: 70.2, status: 'GAS_WARNING' }, since: NOW - 65 * MIN, afterMinutes: 60, now: NOW });
   assert.equal(buildMessage('{device}: {gas_mv} / {threshold_mv} ({ratio}), {temperature}, {humidity}, {elapsed}, {duration}, {status}, {nope}', vars),
     `Coop (coop-1): 812 mV / 760 mV (1.21×), 28.4 °C, 70 %, 1 h 5 min, 1 hour, GAS_WARNING, {nope}\n${SCOPE_FOOTER}`);
+  assert.equal(vars.thi_band, 'Danger');
+  assert.equal(vars.coop_state, 'Dual hazard');
+  assert.match(vars.vapor_pressure, /^\d+\.\d hPa$/);
   assert.equal(vars.since, `<t:${(NOW - 65 * MIN) / 1000}:f>`);
   assert.match(buildMessage('x', vars, { mention: 'everyone' }), /^@everyone x\n/);
   const long = buildMessage('a'.repeat(1500) + '{device}'.repeat(100), vars, { mention: 'here', test: true });

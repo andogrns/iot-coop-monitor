@@ -37,6 +37,8 @@ test('firmware statuses become plain language with the most serious tone first',
  assert.deepEqual([describeStatus('OK').label,describeStatus('OK').tone],['Normal','ok']);
  const gas=describeStatus('GAS_WARNING');assert.equal(gas.tone,'danger');assert.match(gas.detail,/above the warning threshold/);
  assert.doesNotMatch(JSON.stringify(describeStatus('GAS_WARNING')),/ppm|ammonia/i);
+ const watch=describeStatus('GAS_WATCH');assert.equal(watch.tone,'warn');assert.match(watch.label,/Gas watch/i);
+ assert.doesNotMatch(JSON.stringify(watch),/ppm|ammonia/i);
  const combined=describeStatus('WARMUP|AHT_ERROR|BMP_ERROR');
  assert.equal(combined.tone,'warn');assert.equal(combined.items.length,3);assert.match(combined.label,/\+2 more$/);
  assert.deepEqual(statusTokens('WARMUP | AHT_ERROR | BMP_ERROR'),['WARMUP','AHT_ERROR','BMP_ERROR']);

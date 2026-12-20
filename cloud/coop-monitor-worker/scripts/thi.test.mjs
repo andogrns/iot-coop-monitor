@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { THI_BANDS, bandRange, bandTimes, readingThi, thi, thiBand } from '../public/thi.js';
+import { THI_BANDS, bandRange, bandTimes, coopHazardState, readingThi, readingVaporPressure, thi, thiBand, vaporPressureHpa } from '../public/thi.js';
 import { METRICS, TrendData, fitThiEdges, formatDuration, metricValue, sharePct } from '../public/trends.js';
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
@@ -55,4 +55,18 @@ test('THI is a derived metric: tiles and trend readings carry it, the stored rea
   const result = await model.load('coop', 1, to);
   close(result.readings[0].thi, thi(25, 60)); assert.equal(result.readings[1].thi, null);
   assert.equal('thi' in reading, false);
+});
+
+test('water vapor pressure (Magnus-Tetens) and 2-D MQ + THI coopHazardState match IEEE Draft v7', () => {
+  const vp25 = vaporPressureHpa(25, 60);
+  assert.ok(Math.abs(vp25 - 19.00) < 0.05, `expected ~19.00 hPa, got ${vp25}`);
+  assert.equal(vaporPressureHpa(null, 60), null);
+  assert.ok(Math.abs(readingVaporPressure({ ahtTemperatureC: 31.5, humidityPct: 78 }) - 36.1) < 0.2);
+
+  assert.equal(coopHazardState({ status: 'OK', ahtTemperatureC: 21.5, humidityPct: 55 }).key, 'normal');
+  assert.equal(coopHazardState({ status: 'GAS_WATCH', ahtTemperatureC: 21.5, humidityPct: 55 }).key, 'gas_watch');
+  assert.equal(coopHazardState({ status: 'GAS_WARNING', ahtTemperatureC: 21.5, humidityPct: 55 }).key, 'gas_alert');
+  assert.equal(coopHazardState({ status: 'OK', ahtTemperatureC: 28.0, humidityPct: 72 }).key, 'heat');
+  assert.equal(coopHazardState({ status: 'GAS_WATCH', ahtTemperatureC: 28.0, humidityPct: 72 }).key, 'dual');
+  assert.equal(coopHazardState({ status: 'GAS_WARNING', ahtTemperatureC: 31.5, humidityPct: 78 }).key, 'dual');
 });

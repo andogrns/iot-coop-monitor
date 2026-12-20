@@ -1,5 +1,5 @@
-import { describeStatus, formatDateTime, formatNumber, formatTime, hasStatus, niceTicks } from './format.js?v=0242141ec619';
-import { THI_BANDS, THI_EDGES, bandRange, bandTimes, readingThi, thiBand } from './thi.js?v=12dccfd4748f';
+import { describeStatus, formatDateTime, formatNumber, formatTime, hasStatus, niceTicks } from './format.js?v=ce74afa50658';
+import { THI_BANDS, THI_EDGES, bandRange, bandTimes, coopHazardState, readingThi, readingVaporPressure, thiBand } from './thi.js?v=da09b2945eca';
 export const TREND_HOURS = [1, 6, 12, 24];
 export const METRICS = [
   { key: 'mqMv', label: 'Gas response', unit: 'mV', description: 'Divided ADC input', precision: 0 },
@@ -187,8 +187,13 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
     const tip=tooltip(),status=describeStatus(r.status),badge=html('span',`badge ${status.tone}`,status.label);
     badge.title=r.status??'';
     const time=html('div','tip-time',formatDateTime(readingTime(r))+(r.sampledAt?'':' (estimated)'));
+    const vp=readingVaporPressure(r),hazard=coopHazardState(r);
+    const metaParts=[];
+    if(Number.isFinite(vp))metaParts.push(`VP ${formatNumber(vp,{digits:1,grouping:false})} hPa`);
+    if(hazard&&hazard.key!=='normal')metaParts.push(hazard.label);
+    const meta=metaParts.length?html('div','tip-time',metaParts.join(' · ')):null;
     let py;
-    if(scales.kind==='single'){tip.classList.remove('multi');tip.replaceChildren(time,html('div','tip-value',metric.key==='thi'?thiText(r.thi):shown1(metric,r[metric.key])),badge);py=scales.y(r[metric.key]);}
+    if(scales.kind==='single'){tip.classList.remove('multi');tip.replaceChildren(time,html('div','tip-value',metric.key==='thi'?thiText(r.thi):shown1(metric,r[metric.key])),...(meta?[meta]:[]),badge);py=scales.y(r[metric.key]);}
     else {
       const rows=[];py=Infinity;
       for(const line of scales.lines){
@@ -196,7 +201,7 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
         row.append(swatch,html('span','tip-name',line.m.label),html('span','tip-val',shown1(line.m,v)));rows.push(row);
         if(Number.isFinite(v))py=Math.min(py,line.y(v));
       }
-      tip.classList.add('multi');tip.replaceChildren(time,...rows,badge);
+      tip.classList.add('multi');tip.replaceChildren(time,...rows,...(meta?[meta]:[]),badge);
       if(!Number.isFinite(py))py=scales.top+40;
     }
     tip.hidden=false;
@@ -207,7 +212,8 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
   function detailText(r){
     const values=mode==='single'?(metric.key==='thi'?thiText(r.thi):shown1(metric,r[metric.key]))
       :shownMetrics().map(m=>`${SHORT[m.key]} ${shown1(m,r[m.key])}`).join(', ');
-    return `${formatDateTime(readingTime(r))}, ${values}, ${describeStatus(r.status).label}${r.sampledAt?'':', estimated time'}`;
+    const vp=readingVaporPressure(r),vpPart=Number.isFinite(vp)?`, VP ${formatNumber(vp,{digits:1,grouping:false})} hPa`:'';
+    return `${formatDateTime(readingTime(r))}, ${values}${vpPart}, ${describeStatus(r.status).label}${r.sampledAt?'':', estimated time'}`;
   }
   function marker(svg,x,top,bottom,dots){
     const g=el('g',{'data-selection':''});g.append(el('line',{x1:x,x2:x,y1:top,y2:bottom,class:'chart-guide'}));
@@ -259,12 +265,16 @@ export function createTrends({api,current,now,isVisible,onData=()=>{}}) {
   const windowEnd=(t=now())=>trendEnd(t,readingTime(current()?.latestReading??{}),Math.max(120000,gapFor()*2));
   const ended=()=>{if(view)return view.ended;const t=now();return windowEnd(t)<t;};
   const span=()=>windowText(hours,ended());
-  // Gas warning periods (shaded).
-  function warnings(svg,readings,x,top,bottom,gapMs){
+  // Gas warning (red) and Tier 1 watch (amber) periods (shaded).
+  function shadeStatus(svg,readings,x,top,bottom,gapMs,predicate,cls){
     let start=null,last=null;
-    const flush=()=>{if(start===null)return;const x1=x(start),x2=x(last);svg.append(el('rect',{x:Math.min(x1,x2-1.5),y:top,width:Math.max(3,x2-x1),height:bottom-top,class:'chart-warning'}));start=null;};
-    for(const r of readings){const t=readingTime(r),warn=hasStatus(r.status,'GAS_WARNING');if(start!==null&&(!warn||t-last>gapMs))flush();if(warn){if(start===null)start=t;last=t;}}
+    const flush=()=>{if(start===null)return;const x1=x(start),x2=x(last);svg.append(el('rect',{x:Math.min(x1,x2-1.5),y:top,width:Math.max(3,x2-x1),height:bottom-top,class:cls}));start=null;};
+    for(const r of readings){const t=readingTime(r),hit=predicate(r);if(start!==null&&(!hit||t-last>gapMs))flush();if(hit){if(start===null)start=t;last=t;}}
     flush();
+  }
+  function warnings(svg,readings,x,top,bottom,gapMs){
+    shadeStatus(svg,readings,x,top,bottom,gapMs,r=>hasStatus(r.status,'GAS_WATCH')&&!hasStatus(r.status,'GAS_WARNING'),'chart-watch');
+    shadeStatus(svg,readings,x,top,bottom,gapMs,r=>hasStatus(r.status,'GAS_WARNING'),'chart-warning');
   }
   // Warning threshold (dashed, labelled), or a note when it is outside the plotted range.
   function thresholdLine(svg,threshold,shown,y,left,right,width,max,label='Warning threshold'){

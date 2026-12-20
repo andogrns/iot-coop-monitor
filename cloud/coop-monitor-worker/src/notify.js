@@ -2,7 +2,7 @@
 // and the last delivery result (system_state 'alert_delivery') shown in the Settings tab.
 // Only Discord exists today; add a sender to SENDERS and a name to ALERT_CHANNELS (public/alert-settings.js).
 import { ApiError, object, integer, unpackSample } from './protocol.js';
-import { ALERT_CHANNELS, CHECK_EVERY_MINUTES, TEMPLATE_VARIABLES, buildMessage, checkAlertSettings, defaultAlertSettings, messageVariables } from '../public/alert-settings.js';
+import { ALERT_CHANNELS, CHECK_EVERY_MINUTES, DEFAULT_THI_ENDED_TEMPLATE, DEFAULT_THI_WARNING_TEMPLATE, TEMPLATE_VARIABLES, buildMessage, checkAlertSettings, defaultAlertSettings, messageVariables } from '../public/alert-settings.js';
 
 const DISCORD_API = 'https://discord.com/api/v10';
 const SETTINGS_KEY = 'alert_settings', DELIVERY_KEY = 'alert_delivery';
@@ -133,15 +133,22 @@ async function latestReading(env, deviceId) {
 // Mentions are shown but never ping anyone.
 export async function sendTestAlert(env, body, { fetchImpl = fetch, now = Date.now() } = {}) {
   const v = object(body, 'request body');
-  if (!['warning', 'ended'].includes(v.kind)) throw new ApiError(400, 'invalid_kind', 'kind must be warning or ended');
+  if (!['warning', 'ended', 'thi', 'thi_ended'].includes(v.kind)) throw new ApiError(400, 'invalid_kind', 'kind must be warning, ended, thi or thi_ended');
   const { settings, errors } = checkAlertSettings(v.settings);
   if (!settings) throw new ApiError(400, 'invalid_alert_settings', Object.values(errors)[0]);
   const device = typeof v.deviceId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v.deviceId)
     ? await stmt(env.DB, 'SELECT device_id,label FROM devices WHERE device_id=?', v.deviceId).first() : null;
   const reading = device ? await latestReading(env, device.device_id) : null;
-  const latest = reading?.time ?? now, since = latest - settings.afterMinutes * 60000;
-  const vars = messageVariables({ device: device ?? { device_id: 'coop-monitor', label: 'Coop Monitor' }, reading, since, afterMinutes: settings.afterMinutes, now });
-  const content = buildMessage(v.kind === 'ended' ? settings.endedTemplate : settings.warningTemplate, vars, { mention: v.kind === 'ended' ? 'none' : settings.mention, test: true });
+  const isThi = v.kind === 'thi' || v.kind === 'thi_ended';
+  const waitMin = isThi ? settings.thiAfterMinutes : settings.afterMinutes;
+  const latest = reading?.time ?? now, since = latest - waitMin * 60000;
+  const vars = messageVariables({ device: device ?? { device_id: 'coop-monitor', label: 'Coop Monitor' }, reading, since, afterMinutes: waitMin, now });
+  const tpl = v.kind === 'ended' ? settings.endedTemplate
+    : v.kind === 'thi' ? DEFAULT_THI_WARNING_TEMPLATE
+    : v.kind === 'thi_ended' ? DEFAULT_THI_ENDED_TEMPLATE
+    : settings.warningTemplate;
+  const isEnded = v.kind === 'ended' || v.kind === 'thi_ended';
+  const content = buildMessage(tpl, vars, { mention: isEnded ? 'none' : settings.mention, test: true });
   try {
     const result = await deliver(env, fetchImpl, content, settings, { kind: 'test', ping: false, now });
     return { sent: true, channel: settings.channel, channelId: result.channelId, usedReading: Boolean(reading) };

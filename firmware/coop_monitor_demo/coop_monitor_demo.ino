@@ -4,6 +4,7 @@
 #include <Preferences.h>
 #include "aht20_reader.h"
 #include "bmp280_reader.h"
+#include "v7_policy.h"
 #include <math.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -49,8 +50,8 @@ constexpr uint32_t DEMO_CAL_STABILIZE_MS = 10UL * 1000UL;   // 10 s settle + 20 
 constexpr uint32_t DEMO_CAL_COLLECT_MS = 20UL * 1000UL;
 constexpr uint32_t DEMO_MIN_CAL_SAMPLES = 5;
 
-constexpr float ALERT_RISE_FRACTION = 0.15f;
-constexpr float ALERT_SIGMA_MULTIPLIER = 3.0f;
+constexpr float ALERT_RISE_FRACTION = 0.29f;     // IEEE v7 Tier 2 Alert (replaces failed 1.15x cutoff)
+constexpr float ALERT_SIGMA_MULTIPLIER = 4.0f;
 constexpr uint16_t CAL_VERSION = 1;
 constexpr char PREF_NAMESPACE[] = "coopcal";
 constexpr char DEMO_PREF_NAMESPACE[] = "coopdemo";
@@ -69,8 +70,14 @@ uint32_t startedMs = 0;
 uint64_t startedUptimeMs = 0;
 uint32_t lastSampleMs = 0;
 uint32_t sampleNumber = 0;
-uint8_t warningStreak = 0;
 uint32_t lastI2cRetryMs = 0;
+
+v7::PolicyEngine policy;
+v7::ThiBand lastLoggedThiBand = v7::ThiBand::Unknown;
+v7::DualHazardState lastLoggedDualHazard = v7::DualHazardState::Unknown;
+bool lastLoggedDrift = false;
+bool lastLoggedThermalMismatch = false;
+uint64_t lastRapidRhLogMs = 0;
 
 // Dynamic demo-friendly timings (fast by default; toggleable to production timings via DEMO CAL TIMING REAL).
 uint64_t warmupEndUptimeMs = 0;
@@ -154,6 +161,11 @@ struct DemoOverrides {
   bool faultAdcHigh = false;
   bool faultOled = false;
 
+  uint8_t rainSpikeSamplesLeft = 0;  // Auto-decays DEMO V7 RAIN brief spike back below Tier 2 Alert
+  uint16_t rainPostSpikeMv = 0;
+  bool driftSim = false;             // Allows rolling baseline capture during DEMO V7 DRIFT
+  bool rollingDemoData = false;      // Tracks whether simulated drift samples were pushed into rolling ring
+
   uint32_t simAhtFailed = 0, simAhtRecovered = 0;
   uint32_t simBmpFailed = 0, simBmpRecovered = 0;
 };
@@ -179,10 +191,22 @@ uint32_t calibrationRevision() {
   return fingerprint ? fingerprint : 1;
 }
 
-float warningThreshold() {
-  if (!calibration.valid) return NAN;
+v7::Thresholds activeV7Thresholds() {
   const auto config = cloud::config();
-  return config.manual ? config.manualThresholdMv : calibration.thresholdMv;
+  return policy.activeThresholds(
+      calibration.valid, calibration.baselineMv, calibration.sdMv,
+      calibration.temperatureC, calibration.humidityPercent,
+      config.manual, config.manualThresholdMv, ADC_WARNING_MV);
+}
+
+float watchThreshold() {
+  const auto t = activeV7Thresholds();
+  return t.valid ? t.watchMv : NAN;
+}
+
+float warningThreshold() {
+  const auto t = activeV7Thresholds();
+  return t.valid ? t.alertMv : NAN;
 }
 
 void addFlag(char *status, size_t capacity, const char *flag) {
@@ -251,7 +275,8 @@ bool saveCalibration(const Calibration &value) {
 
 void clearCalibration() {
   calibration = Calibration{};
-  warningStreak = 0;
+  policy.resetPersistence();
+  policy.clearRolling();
   if (preferences.begin(PREF_NAMESPACE, false)) {
     preferences.remove(CAL_ACTIVE_KEY);
     preferences.remove(CAL_SLOT_A);
@@ -280,14 +305,13 @@ bool seedDemoCalibration() {
       ? static_cast<float>(lastRealReading.mqAdcMv) : 180.0f;
   seeded.baselineMv = base;
   seeded.sdMv = 3.2f;
-  seeded.thresholdMv = max(base * (1.0f + ALERT_RISE_FRACTION),
-                           base + ALERT_SIGMA_MULTIPLIER * seeded.sdMv);
+  seeded.thresholdMv = v7::tier2AlertFromCal(base, seeded.sdMv, ADC_WARNING_MV);
   seeded.samples = 150;
   seeded.temperatureC = lastRealReading.ahtValid ? lastRealReading.ahtTemperatureC : 25.0f;
   seeded.humidityPercent = lastRealReading.ahtValid ? lastRealReading.humidityPercent : 60.0f;
   seeded.valid = validCalibration(seeded);
   if (!seeded.valid || !saveCalibration(seeded)) return false;
-  warningStreak = 0;
+  policy.resetPersistence();
   return true;
 }
 
@@ -399,6 +423,12 @@ Reading applyDemoOverrides(const Reading &real) {
     out.mqAdcMv = static_cast<uint16_t>(lroundf(mv));
     out.mqRaw = static_cast<uint16_t>(min(4095L, lroundf(mv * 4095.0f / 3300.0f)));
     out.mqModuleV = out.mqAdcMv * MQ_DIVIDER_SCALE / 1000.0f;
+    if (demo.rainSpikeSamplesLeft > 0) {
+      --demo.rainSpikeSamplesLeft;
+      if (demo.rainSpikeSamplesLeft == 0 && demo.rainPostSpikeMv > 0) {
+        demo.gasTargetMv = demo.rainPostSpikeMv;
+      }
+    }
   } else if (demo.mqSim) {
     float base = calibration.valid ? calibration.baselineMv : 180.0f;
     float mv = constrain(base + demoWave(2.5f, 13.0f), 10.0f, 2300.0f);
@@ -492,7 +522,7 @@ bool startCalibration() {
   mqMvStats.clear();
   tempStats.clear();
   humidityStats.clear();
-  warningStreak = 0;
+  policy.resetPersistence();
   calState = CalState::STABILIZING;
   calStateStartedMs = millis();
   Serial.printf("@CAL,STATE,STABILIZING,stabilize_s=%lu,collect_s=%lu,min_samples=%lu\n",
@@ -517,8 +547,7 @@ void finishCalibration() {
   Calibration next;
   next.baselineMv = mqMvStats.mean;
   next.sdMv = mqMvStats.sd();
-  next.thresholdMv = max(next.baselineMv * (1.0f + ALERT_RISE_FRACTION),
-                         next.baselineMv + ALERT_SIGMA_MULTIPLIER * next.sdMv);
+  next.thresholdMv = v7::tier2AlertFromCal(next.baselineMv, next.sdMv, ADC_WARNING_MV);
   next.samples = mqMvStats.count;
   next.temperatureC = tempStats.mean;
   next.humidityPercent = humidityStats.mean;
@@ -535,9 +564,11 @@ void finishCalibration() {
     cloud::log("error", "Calibration storage failed; prior calibration retained");
     return;
   }
+  policy.setMode(v7::PolicyMode::CalibratedAuto);
+  policy.clearRolling();
   Serial.println("@CAL,SAVED");
-  cloud::finishCalibrationCommand(true, "Calibration collected, validated and saved to NVS");
-  cloud::log("info", "Calibration saved");
+  cloud::finishCalibrationCommand(true, "Calibration collected, validated and saved to NVS (v7 two-tier thresholds active)");
+  cloud::log("info", "Calibration saved (v7 Watch 1.25x / Alert 1.29x)");
   exportCalibration();
 }
 
@@ -561,11 +592,11 @@ void updateCalibration(const Reading &reading, uint32_t now) {
 void formatReadableStatus(const char *status, char *output, size_t capacity) {
   const char *flags[] = {"CAL_STABILIZING", "CAL_COLLECTING", "WARMUP",
                          "CAL_MISSING", "AHT_ERROR", "BMP_ERROR", "OLED_ERROR",
-                         "MQ_ADC_HIGH", "GAS_WARNING"};
+                         "MQ_ADC_HIGH", "GAS_WARNING", "GAS_WATCH"};
   const char *labels[] = {"Calibration stabilizing", "Calibration collecting",
                           "Warming up", "Calibration missing", "AHT sensor error",
                           "BMP sensor error", "OLED error", "MQ ADC high",
-                          "Gas warning"};
+                          "Gas warning (Tier 2 Alert)", "Gas watch (Tier 1)"};
   output[0] = '\0';
   for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
     if (!strstr(status, flags[i])) continue;
@@ -575,7 +606,7 @@ void formatReadableStatus(const char *status, char *output, size_t capacity) {
   if (!output[0]) snprintf(output, capacity, "OK");
 }
 
-void printReadingBlock(const Reading &reading, const char *status, uint32_t uptime) {
+void printReadingBlock(const Reading &reading, const v7::Evaluation &ev, const char *status, uint32_t uptime) {
   if (Serial.availableForWrite() < 512) return;
   Serial.printf("--- Sample %lu | Uptime %02lu:%02lu:%02lu ---\n",
                 (unsigned long)sampleNumber, (unsigned long)(uptime / 3600UL),
@@ -583,13 +614,22 @@ void printReadingBlock(const Reading &reading, const char *status, uint32_t upti
   Serial.printf("MQ-135  : ADC %u mV | Output %.3f V | Raw %u%s\n",
                 reading.mqAdcMv, reading.mqModuleV, reading.mqRaw,
                 (demo.gasActive || demo.faultAdcHigh) ? " [DEMO OVERRIDE]" : (demo.mqSim ? " [MQ SIM]" : ""));
-  Serial.print("Baseline: ");
-  if (calibration.valid) {
-    const float ratio = reading.mqAdcMv / calibration.baselineMv;
-    Serial.printf("%.4fx (%+.1f%%) | Warning threshold %.0f mV\n",
-                  ratio, (ratio - 1.0f) * 100.0f, warningThreshold());
+  Serial.print("Policy  : ");
+  if (ev.thr.valid) {
+    const float refBase = isfinite(ev.thr.refBaselineMv) ? ev.thr.refBaselineMv : calibration.baselineMv;
+    const float ratio = isfinite(refBase) && refBase > 0.0f ? (reading.mqAdcMv / refBase) : NAN;
+    Serial.printf("%s | %.3fx | T1 Watch %.1f mV | T2 Alert %.1f mV%s | %s",
+                  v7::modeName(policy.mode()), isfinite(ratio) ? ratio : 0.0f,
+                  ev.thr.watchMv, ev.thr.alertMv,
+                  ev.thr.manualOverride ? " [MANUAL]" : "",
+                  ev.guarded ? "GUARDED" : (ev.tier2Alert ? "T2_ALERT" : (ev.tier1Watch ? "T1_WATCH" : "NORMAL")));
+    if (!ev.guarded && ev.aboveAlertNow && !ev.tier2Alert) {
+      Serial.printf(" (persisting %lus/%lus)", static_cast<unsigned long>(ev.persistElapsedSec),
+                    static_cast<unsigned long>(ev.persistRequiredSec));
+    }
+    Serial.println();
   } else {
-    Serial.println("NA | Warning threshold NA mV");
+    Serial.println("NA (not calibrated)");
   }
   Serial.print("AHT20   : Temperature ");
   printFloatOrNA(reading.ahtValid ? reading.ahtTemperatureC : NAN, 2);
@@ -601,6 +641,16 @@ void printReadingBlock(const Reading &reading, const char *status, uint32_t upti
   Serial.print(" C | Pressure ");
   printFloatOrNA(reading.bmpValid ? reading.pressureHpa : NAN, 2);
   Serial.printf(" hPa%s\n", (demo.pressureActive || demo.faultBmp) ? " [DEMO OVERRIDE]" : "");
+  Serial.print("MQ+THI  : THI ");
+  printFloatOrNA(ev.thi, 1);
+  Serial.printf(" (%s) | VP ", v7::thiBandName(ev.thiBand));
+  printFloatOrNA(ev.vpHpa, 1);
+  Serial.print(" hPa | MQ_vp ");
+  printFloatOrNA(ev.mqVpMv, 1);
+  Serial.printf(" mV | 2D %s | Elev %s%s%s\n",
+                v7::dualHazardName(ev.dualHazard), v7::elevationName(ev.elevation),
+                ev.rapidRhRise ? " | RAPID_RH!" : "",
+                ev.driftDetected ? " | DRIFT!" : "");
   char readable[192];
   formatReadableStatus(status, readable, sizeof(readable));
   Serial.printf("Status  : %s\n\n", readable);
@@ -616,7 +666,7 @@ bool inWarmup(uint32_t *remainingSec = nullptr) {
   return false;
 }
 
-void logReading(const Reading &reading, const char *status) {
+void logReading(const Reading &reading, const v7::Evaluation &ev, const char *status) {
   dashboard::Sample record;
   record.seq = sampleNumber;
   record.uptimeMs = cloud::uptimeMs();
@@ -626,8 +676,9 @@ void logReading(const Reading &reading, const char *status) {
   record.calibrationRevision = calibrationRevision();
   record.mqRaw = reading.mqRaw;
   record.mqMv = reading.mqAdcMv;
-  record.mqRatio = calibration.valid ? reading.mqAdcMv / calibration.baselineMv : NAN;
-  record.mqThresholdMv = warningThreshold();
+  const float refBase = isfinite(ev.thr.refBaselineMv) ? ev.thr.refBaselineMv : calibration.baselineMv;
+  record.mqRatio = (ev.thr.valid && isfinite(refBase) && refBase > 0.0f) ? (reading.mqAdcMv / refBase) : NAN;
+  record.mqThresholdMv = ev.thr.valid ? ev.thr.alertMv : NAN;
   record.ahtTemperatureC = reading.ahtValid ? reading.ahtTemperatureC : NAN;
   record.humidityPct = reading.ahtValid ? reading.humidityPercent : NAN;
   record.bmpTemperatureC = reading.bmpValid ? reading.bmpTemperatureC : NAN;
@@ -643,7 +694,9 @@ void logReading(const Reading &reading, const char *status) {
   report.calibrationRevision = record.calibrationRevision;
   report.calibrationSamples = calibration.samples;
   report.baselineMv = calibration.baselineMv;
-  report.calibrationThresholdMv = calibration.thresholdMv;
+  report.calibrationThresholdMv = calibration.valid
+      ? v7::tier2AlertFromCal(calibration.baselineMv, calibration.sdMv, ADC_WARNING_MV)
+      : NAN;
   report.sdMv = calibration.sdMv;
   report.temperatureC = calibration.temperatureC;
   report.humidityPct = calibration.humidityPercent;
@@ -659,8 +712,53 @@ void logReading(const Reading &reading, const char *status) {
       bmp280.failedReads() + demo.simBmpFailed);
 }
 
+void logV7Transitions(const Reading &reading, const v7::Evaluation &ev, uint64_t nowUptimeMs) {
+  char msg[192];
+  if (ev.thiBand != v7::ThiBand::Unknown && ev.thiBand != lastLoggedThiBand) {
+    const bool severe = ev.thiBand == v7::ThiBand::Danger || ev.thiBand == v7::ThiBand::Emergency;
+    snprintf(msg, sizeof(msg), "v7 THI: %s (%.1f; %.1f C, %.1f %%RH)",
+             v7::thiBandName(ev.thiBand), ev.thi, reading.ahtTemperatureC, reading.humidityPercent);
+    cloud::log(severe ? "warn" : "info", msg);
+    lastLoggedThiBand = ev.thiBand;
+  }
+  if (ev.dualHazard != v7::DualHazardState::Unknown && ev.dualHazard != lastLoggedDualHazard) {
+    const bool severe = ev.dualHazard == v7::DualHazardState::DualHazard;
+    snprintf(msg, sizeof(msg), "v7 2D [MQ_vp,THI]: %s (MQ_vp=%.1f mV, THI=%.1f, VP=%.1f hPa)",
+             v7::dualHazardName(ev.dualHazard), ev.mqVpMv, ev.thi, ev.vpHpa);
+    cloud::log(severe ? "warn" : "info", msg);
+    lastLoggedDualHazard = ev.dualHazard;
+  }
+  if (ev.rapidRhRise && (lastRapidRhLogMs == 0 || nowUptimeMs - lastRapidRhLogMs >= 60000ULL)) {
+    snprintf(msg, sizeof(msg), "v7 moisture advisory: rapid RH jump (+%.1f %%RH); water-vapor coupling possible (alerts not suppressed)",
+             ev.rhJumpPct);
+    cloud::log("info", msg);
+    Serial.printf("@V7,ADVISORY,RAPID_RH,jump_pct=%.1f,rh=%.1f,vp_hpa=%.1f\n", ev.rhJumpPct, reading.humidityPercent, ev.vpHpa);
+    lastRapidRhLogMs = nowUptimeMs;
+  }
+  if (ev.driftDetected && !lastLoggedDrift) {
+    snprintf(msg, sizeof(msg), "v7 Stage-1 drift detected: rolling median %.1f mV (+%.0f%% above anchor %.1f mV); re-anchor recommended",
+             ev.rollingMedianMv,
+             ev.thr.refBaselineMv > 0.0f ? (ev.rollingMedianMv / ev.thr.refBaselineMv - 1.0f) * 100.0f : 0.0f,
+             ev.thr.refBaselineMv);
+    cloud::log("warn", msg);
+    Serial.printf("@V7,DRIFT,rolling_med=%.1f,rolling_p90=%.1f,anchor=%.1f\n",
+                  ev.rollingMedianMv, ev.rollingP90Mv, ev.thr.refBaselineMv);
+    lastLoggedDrift = true;
+  } else if (!ev.driftDetected) {
+    lastLoggedDrift = false;
+  }
+  if (ev.thermalMismatch && !lastLoggedThermalMismatch) {
+    snprintf(msg, sizeof(msg), "v7 sensor QA: BMP280-AHT20 delta %+.2f C exceeds 3.0 C threshold", ev.thermalDeltaC);
+    cloud::log("warn", msg);
+    lastLoggedThermalMismatch = true;
+  } else if (!ev.thermalMismatch) {
+    lastLoggedThermalMismatch = false;
+  }
+}
+
 void takeReading() {
   const uint32_t now = millis();
+  const uint64_t upMs = cloud::uptimeMs();
   lastRealReading = readRealSensors();
   const Reading reading = applyDemoOverrides(lastRealReading);
   if (sampleNumber == UINT32_MAX) { cloud::log("error", "Sequence exhausted; logical boot must change before more samples"); return; }
@@ -678,24 +776,29 @@ void takeReading() {
   const bool adcHigh = reading.mqAdcMv >= ADC_WARNING_MV;
   if (adcHigh) addFlag(status, sizeof(status), "MQ_ADC_HIGH");
 
-  if (calState != CalState::IDLE || inWarmup() || !calibration.valid ||
-      adcHigh || !reading.ahtValid || !reading.bmpValid) {
-    warningStreak = 0;
-  } else {
-    if (reading.mqAdcMv >= warningThreshold()) {
-      if (warningStreak < 255) ++warningStreak;
-    } else {
-      warningStreak = 0;
-    }
-    if (warningStreak >= cloud::config().consecutive) {
-      addFlag(status, sizeof(status), "GAS_WARNING");
-    }
+  const bool guarded = (calState != CalState::IDLE || inWarmup() || !calibration.valid ||
+                        adcHigh || !reading.ahtValid || !reading.bmpValid);
+  const auto cfg = cloud::config();
+  const bool recordRolling = (!demo.gasActive || demo.driftSim) && !demo.faultAdcHigh;
+  const v7::Evaluation ev = policy.evaluate(
+      upMs, static_cast<float>(reading.mqAdcMv),
+      reading.ahtValid, reading.ahtTemperatureC, reading.humidityPercent,
+      reading.bmpValid, reading.bmpTemperatureC, reading.pressureHpa,
+      calibration.valid, calibration.baselineMv, calibration.sdMv,
+      calibration.temperatureC, calibration.humidityPercent,
+      cfg.manual, cfg.manualThresholdMv, cfg.consecutive, cfg.intervalSec,
+      ADC_WARNING_MV, guarded, recordRolling);
+
+  if (!guarded) {
+    if (ev.tier2Alert) addFlag(status, sizeof(status), "GAS_WARNING");
+    else if (ev.tier1Watch) addFlag(status, sizeof(status), "GAS_WATCH");
   }
   if (!status[0]) strcpy(status, "OK");
 
   const uint32_t uptime = (now - startedMs) / 1000UL;
-  logReading(reading, status);
-  printReadingBlock(reading, status, uptime);
+  logReading(reading, ev, status);
+  logV7Transitions(reading, ev, upMs);
+  printReadingBlock(reading, ev, status, uptime);
 }
 
 bool parseUnsigned(const char *text, uint32_t &value) {
@@ -743,16 +846,43 @@ void importCalibration(char *fieldsText) {
   }
   incoming.samples = samples; incoming.valid = validCalibration(incoming);
   if (!incoming.valid || !saveCalibration(incoming)) { Serial.println("@CAL,ERROR,IMPORT_INVALID_OR_STORAGE_ERROR"); return; }
-  warningStreak = 0;
+  policy.resetPersistence();
+  policy.clearRolling();
   Serial.println("@CAL,IMPORTED");
 }
 
 void cancelCalibration(const char *reason) {
   calState = CalState::IDLE;
-  warningStreak = 0;
+  policy.resetPersistence();
   cloud::finishCalibrationCommand(false, reason);
   cloud::log("info", reason);
   Serial.println("@CAL,CANCELLED");
+}
+
+void printV7Status() {
+  const auto &ev = policy.last();
+  const auto thr = activeV7Thresholds();
+  Serial.printf("@V7,STATUS,mode=%s,persist=%s,ref_mv=%.1f,watch_mv=%.1f,alert_mv=%.1f,p90_mv=%.1f,manual=%d,guarded=%d,t1_watch=%d,t2_alert=%d,above_now=%d,above_n=%u,dip_n=%u,persist_s=%lu/%lu\n",
+                v7::modeName(policy.mode()), policy.persistReal() ? "real_30m_15m" : "fast_demo",
+                isfinite(thr.refBaselineMv) ? thr.refBaselineMv : 0.0f,
+                isfinite(thr.watchMv) ? thr.watchMv : 0.0f,
+                isfinite(thr.alertMv) ? thr.alertMv : 0.0f,
+                isfinite(thr.p90BenchmarkMv) ? thr.p90BenchmarkMv : 0.0f,
+                thr.manualOverride ? 1 : 0, ev.guarded ? 1 : 0,
+                ev.tier1Watch ? 1 : 0, ev.tier2Alert ? 1 : 0, ev.aboveAlertNow ? 1 : 0,
+                static_cast<unsigned>(ev.aboveSamples), static_cast<unsigned>(ev.dipSamples),
+                static_cast<unsigned long>(ev.persistElapsedSec),
+                static_cast<unsigned long>(ev.persistRequiredSec));
+  Serial.printf("@V7,ANALYTICS,thi=%.1f,thi_band=%s,vp_hpa=%.2f,mq_vp_mv=%.1f,dual_2d=%s,elev=%s,dt_c=%.2f,rapid_rh=%d(%.1f),drift=%d,roll_n=%u,roll_med=%.1f,roll_p90=%.1f\n",
+                isfinite(ev.thi) ? ev.thi : 0.0f, v7::thiBandName(ev.thiBand),
+                isfinite(ev.vpHpa) ? ev.vpHpa : 0.0f,
+                isfinite(ev.mqVpMv) ? ev.mqVpMv : 0.0f,
+                v7::dualHazardName(ev.dualHazard), v7::elevationName(ev.elevation),
+                isfinite(ev.thermalDeltaC) ? ev.thermalDeltaC : 0.0f,
+                ev.rapidRhRise ? 1 : 0, ev.rhJumpPct,
+                ev.driftDetected ? 1 : 0, static_cast<unsigned>(ev.rollingCount),
+                isfinite(ev.rollingMedianMv) ? ev.rollingMedianMv : 0.0f,
+                isfinite(ev.rollingP90Mv) ? ev.rollingP90Mv : 0.0f);
 }
 
 // ============================================================================
@@ -798,7 +928,15 @@ void printDemoHelp() {
   Serial.println(F("  DEMO OFFLINE <sec> | ON | OFF  - Pause uploads locally to show Offline + queue drain"));
   Serial.println(F("  DEMO HEALTH WEAK_WIFI | LOW_MEM | BROWNOUT | PANIC | UPLOAD_FAIL | NORMAL"));
   Serial.println(F("  DEMO LOG INFO|WARN|ERROR <msg> - Emit a custom Firmware Log line to the Console"));
-  Serial.println(F("Standard USB commands: HELP, SENSOR STATUS, MQ CHECK, I2C SCAN, CAL START/CANCEL/SHOW/EXPORT/IMPORT, SD STATUS/TAIL/FLUSH/EJECT/MOUNT, NET STATUS/RECONNECT, CONFIG SHOW"));
+  Serial.println(F("IEEE Draft v7 MQ+THI Policy triggers (USB Serial):"));
+  Serial.println(F("  V7 STATUS | DEMO V7 STATUS   - Print v7 two-tier thresholds, THI, VP, MQ_vp, 2D state, drift"));
+  Serial.println(F("  DEMO V7 OCT|NOVA|NOVB|AUTO   - Load closed-dataset v7 regime (753.7/767.5, 174.5/178.5, 265.4/270.1 mV) or Auto"));
+  Serial.println(F("  DEMO V7 WATCH                - Pin MQ between Tier 1 Watch and Tier 2 Alert (GAS_WATCH only)"));
+  Serial.println(F("  DEMO V7 DUAL                 - Dual-hazard scene: MQ >= Tier 2 Alert + THI Emergency (>= 81)"));
+  Serial.println(F("  DEMO V7 RAIN                 - Brief rapid-RH rain spike (+26 %RH, 2-sample peak) -> suppressed by persistence"));
+  Serial.println(F("  DEMO V7 DRIFT | REANCHOR     - Inject +41% Stage-1 baseline shift, then re-anchor Watch/Alert"));
+  Serial.println(F("  DEMO V7 PERSIST FAST | REAL  - Toggle demo persistence (consecutive) vs real v7 (30 min / 15 min bridge)"));
+  Serial.println(F("Standard USB commands: HELP, V7 STATUS, SENSOR STATUS, MQ CHECK, I2C SCAN, CAL START/CANCEL/SHOW/EXPORT/IMPORT, SD STATUS/TAIL/FLUSH/EJECT/MOUNT, NET STATUS/RECONNECT, CONFIG SHOW"));
   Serial.println(F("======================================================================"));
 }
 
@@ -812,8 +950,10 @@ void formatDemoStatus(char *out, size_t size) {
   const float shownRh = demo.tempRhActive ? demo.targetRhPct : (lastRealReading.ahtValid ? lastRealReading.humidityPercent : NAN);
   const float shownPress = demo.pressureActive ? demo.targetPressureHpa : (lastRealReading.bmpValid ? lastRealReading.pressureHpa : NAN);
   const uint16_t shownGas = demo.gasActive ? demo.gasTargetMv : (demo.mqSim ? static_cast<uint16_t>(lroundf(calibration.valid ? calibration.baselineMv : 180.0f)) : lastRealReading.mqAdcMv);
+  const auto thr = activeV7Thresholds();
   snprintf(out, size,
-      "gas=%s(%u mV); mq_sim=%s; env=%s(%.1fC/%.1f%%); pressure=%s(%.1fhPa); faults=[aht=%d,bmp=%d,adc_high=%d,oled=%d]; warmup_rem_s=%lu; cal=%s(base=%.1f,thr=%.1f); cal_timing=%s; sd=%s; offline=%s(%lus); health=[weak_wifi=%d,low_mem=%d,reset=%s]",
+      "v7=%s(w=%.1f,a=%.1f); gas=%s(%u mV); mq_sim=%s; env=%s(%.1fC/%.1f%%); pressure=%s(%.1fhPa); faults=[aht=%d,bmp=%d,adc_high=%d,oled=%d]; warmup_rem_s=%lu; cal=%s(base=%.1f); sd=%s; offline=%s(%lus); health=[weak_wifi=%d,low_mem=%d,reset=%s]",
+      v7::modeName(policy.mode()), isfinite(thr.watchMv) ? thr.watchMv : 0.0f, isfinite(thr.alertMv) ? thr.alertMv : 0.0f,
       demo.gasActive ? "override" : (demo.mqSim ? "sim" : "real"), shownGas, demo.mqSim ? "on" : "off",
       demo.tempRhActive ? "override" : "real", shownTemp, shownRh,
       demo.pressureActive ? "override" : "real", shownPress,
@@ -821,8 +961,6 @@ void formatDemoStatus(char *out, size_t size) {
       static_cast<unsigned long>(remWarmup),
       calibration.valid ? "valid" : "missing",
       calibration.valid ? calibration.baselineMv : 0.0f,
-      calibration.valid ? warningThreshold() : 0.0f,
-      fastCalTiming ? "fast_10s_20s" : "real_10m_5m",
       sdbackup::stateName(sd.state),
       offline ? "on" : "off", static_cast<unsigned long>(remOffline),
       hc.weakWifi ? 1 : 0, hc.lowMemory ? 1 : 0,
@@ -844,11 +982,13 @@ void printDemoStatus() {
       demo.tempRhActive ? "override" : "real", shownTemp, shownRh,
       demo.pressureActive ? "override" : "real", shownPress,
       demo.faultAht ? 1 : 0, demo.faultBmp ? 1 : 0, demo.faultAdcHigh ? 1 : 0, demo.faultOled ? 1 : 0);
-  Serial.printf("@DEMO,STATE,warmup_rem_s=%lu,cal=%s(base=%.1f,thr=%.1f),cal_timing=%s,sd=%s,offline=%s(%lus),health=[weak_wifi=%d,low_mem=%d,reset=%s]\n",
+  Serial.printf("@DEMO,STATE,warmup_rem_s=%lu,cal=%s(base=%.1f,watch=%.1f,alert=%.1f),v7_mode=%s,cal_timing=%s,sd=%s,offline=%s(%lus),health=[weak_wifi=%d,low_mem=%d,reset=%s]\n",
       static_cast<unsigned long>(remWarmup),
       calibration.valid ? "valid" : "missing",
       calibration.valid ? calibration.baselineMv : 0.0f,
-      calibration.valid ? warningThreshold() : 0.0f,
+      isfinite(watchThreshold()) ? watchThreshold() : 0.0f,
+      isfinite(warningThreshold()) ? warningThreshold() : 0.0f,
+      v7::modeName(policy.mode()),
       fastCalTiming ? "fast_10s_20s" : "real_10m_5m",
       sdbackup::stateName(sd.state),
       offline ? "on" : "off", static_cast<unsigned long>(remOffline),
@@ -866,9 +1006,19 @@ void clearAllDemoOverrides() {
   demo.faultBmp = false;
   demo.faultAdcHigh = false;
   demo.faultOled = false;
+  demo.rainSpikeSamplesLeft = 0;
+  demo.rainPostSpikeMv = 0;
+  demo.driftSim = false;
   if (hadAhtFault) ++demo.simAhtRecovered;
   if (hadBmpFault) ++demo.simBmpRecovered;
-  warningStreak = 0;
+  policy.setMode(v7::PolicyMode::CalibratedAuto);
+  policy.setPersistReal(false);
+  policy.resetPersistence();
+  if (demo.rollingDemoData) {
+    policy.clearRolling();
+    demo.rollingDemoData = false;
+  }
+  lastRapidRhLogMs = 0;
   cloud::demoClearOverrides();
   sdbackup::demoRecover();
 }
@@ -876,15 +1026,18 @@ void clearAllDemoOverrides() {
 void setGasWarnTarget() {
   float thr = warningThreshold();
   float base = calibration.valid ? calibration.baselineMv : 180.0f;
-  if (!isfinite(thr)) thr = base * 1.15f;
-  float target = max(thr + 65.0f, base * 1.35f);
+  if (!isfinite(thr)) thr = base * v7::TIER2_ALERT_CAL_MULT;
+  float target = max(thr + 65.0f, base * 1.40f);
   if (target >= ADC_WARNING_MV - 10) target = ADC_WARNING_MV - 15;
   demo.faultAdcHigh = false;
+  demo.rainSpikeSamplesLeft = 0;
   demo.gasActive = true;
   demo.gasTargetMv = static_cast<uint16_t>(lroundf(target));
   demo.gasJitter = true;
-  Serial.printf("@DEMO,GAS,WARN,target_mv=%u,active_threshold_mv=%.1f,calibrated=%s\n",
-                demo.gasTargetMv, isfinite(warningThreshold()) ? warningThreshold() : 0.0f,
+  Serial.printf("@DEMO,GAS,WARN,target_mv=%u,watch_mv=%.1f,alert_mv=%.1f,calibrated=%s\n",
+                demo.gasTargetMv,
+                isfinite(watchThreshold()) ? watchThreshold() : 0.0f,
+                isfinite(warningThreshold()) ? warningThreshold() : 0.0f,
                 calibration.valid ? "yes" : "no");
   if (!calibration.valid) {
     Serial.println("@DEMO,NOTE,Calibration is missing so warning guard is active. Send DEMO CAL SEED (instant) or CAL START, or use DEMO SCENE WARNING.");
@@ -970,7 +1123,7 @@ bool handleDemoCommand(const char *cmd, char *reply = nullptr, size_t replySize 
   }
   if (!strcmp(arg, "SCENE WARMUP")) {
     warmupEndUptimeMs = cloud::uptimeMs() + 30000ULL;
-    warningStreak = 0;
+    policy.resetPersistence();
     cloud::log("info", "Demo scene: 30 s sensor warm-up guard active");
     Serial.println("@DEMO,SCENE,WARMUP,seconds=30");
     say("Demo scene WARMUP active for 30 seconds (gas warnings paused)");
@@ -995,14 +1148,20 @@ bool handleDemoCommand(const char *cmd, char *reply = nullptr, size_t replySize 
     return true;
   }
   if (!strcmp(arg, "GAS APPROACH")) {
-    float thr = warningThreshold();
-    if (!isfinite(thr)) thr = 207.0f;
+    const auto t = activeV7Thresholds();
+    float alert = t.valid ? t.alertMv : 232.0f;
+    float watch = t.valid ? t.watchMv : (alert * v7::MANUAL_WATCH_RATIO);
+    float mid = watch + max(1.0f, (alert - watch) * 0.45f);
+    if (mid >= alert - 1.0f) mid = max(watch, alert - 1.0f);
     demo.faultAdcHigh = false;
+    demo.rainSpikeSamplesLeft = 0;
     demo.gasActive = true;
-    demo.gasTargetMv = static_cast<uint16_t>(lroundf(thr * 0.94f));
-    demo.gasJitter = true;
-    Serial.printf("@DEMO,GAS,APPROACH,target_mv=%u,threshold_mv=%.1f\n", demo.gasTargetMv, thr);
-    if (reply && replySize) snprintf(reply, replySize, "MQ set to %u mV (94%% of %.1f mV threshold)", demo.gasTargetMv, thr);
+    demo.gasTargetMv = static_cast<uint16_t>(lroundf(mid));
+    demo.gasJitter = false;
+    Serial.printf("@DEMO,GAS,APPROACH,tier=T1_WATCH,target_mv=%u,watch_mv=%.1f,alert_mv=%.1f\n",
+                  demo.gasTargetMv, watch, alert);
+    if (reply && replySize) snprintf(reply, replySize, "MQ set to %u mV (Tier 1 Watch: between %.1f and %.1f mV Alert)",
+                                     demo.gasTargetMv, watch, alert);
     return true;
   }
   if (!strcmp(arg, "GAS CLEAN")) {
@@ -1125,7 +1284,7 @@ bool handleDemoCommand(const char *cmd, char *reply = nullptr, size_t replySize 
     uint32_t sec = 0;
     if (!parseUnsigned(arg + 7, sec) || sec > 3600) { Serial.println("@DEMO,ERROR,USE_0_TO_3600_SEC"); return false; }
     warmupEndUptimeMs = cloud::uptimeMs() + static_cast<uint64_t>(sec) * 1000ULL;
-    if (sec > 0) warningStreak = 0;
+    if (sec > 0) policy.resetPersistence();
     Serial.printf("@DEMO,WARMUP,remaining_s=%lu\n", static_cast<unsigned long>(sec));
     if (reply && replySize) snprintf(reply, replySize, sec ? "Warm-up guard active for %lu seconds" : "Warm-up completed immediately", static_cast<unsigned long>(sec));
     return true;
@@ -1204,6 +1363,145 @@ bool handleDemoCommand(const char *cmd, char *reply = nullptr, size_t replySize 
   if (!strncmp(arg, "LOG WARN ", 9)) { cloud::log("warn", arg + 9); Serial.println("@DEMO,LOG,WARN_QUEUED"); say("WARN log line queued"); return true; }
   if (!strncmp(arg, "LOG ERROR ", 10)) { cloud::log("error", arg + 10); Serial.println("@DEMO,LOG,ERROR_QUEUED"); say("ERROR log line queued"); return true; }
 
+  // ---- IEEE Draft v7 MQ+THI Policy Triggers ----
+  if (!strcmp(arg, "V7 STATUS")) {
+    printV7Status();
+    say("v7 policy status printed to USB Serial");
+    return true;
+  }
+  if (!strcmp(arg, "V7 AUTO")) {
+    demo.driftSim = false;
+    policy.setMode(v7::PolicyMode::CalibratedAuto);
+    cloud::log("info", "v7 policy switched to CalibratedAuto (Watch 1.25x / Alert 1.29x)");
+    printV7Status();
+    say("v7 policy set to CalibratedAuto");
+    return true;
+  }
+  if (!strcmp(arg, "V7 OCT") || !strcmp(arg, "V7 NOVA") || !strcmp(arg, "V7 NOVB")) {
+    const v7::PolicyMode m = !strcmp(arg, "V7 OCT") ? v7::PolicyMode::PresetOct
+                           : !strcmp(arg, "V7 NOVA") ? v7::PolicyMode::PresetNovA
+                           : v7::PolicyMode::PresetNovB;
+    demo.driftSim = false;
+    demo.rainSpikeSamplesLeft = 0;
+    policy.setMode(m);
+    const auto t = activeV7Thresholds();
+    char logBuf[160];
+    snprintf(logBuf, sizeof(logBuf), "v7 regime preset %s active: Watch %.1f mV, Alert %.1f mV (P90 %.1f mV)",
+             v7::modeName(m), t.watchMv, t.alertMv, t.p90BenchmarkMv);
+    cloud::log("info", logBuf);
+    printV7Status();
+    say(logBuf);
+    return true;
+  }
+  if (!strcmp(arg, "V7 WATCH")) {
+    warmupEndUptimeMs = cloud::uptimeMs();
+    if (!calibration.valid) seedDemoCalibration();
+    demo.faultAht = false; demo.faultBmp = false; demo.faultAdcHigh = false;
+    demo.rainSpikeSamplesLeft = 0;
+    if (!ahtReady && !demo.tempRhActive) { demo.tempRhActive = true; demo.targetTempC = 23.0f; demo.targetRhPct = 58.0f; }
+    if (!bmpReady && !demo.pressureActive) { demo.pressureActive = true; demo.targetPressureHpa = 888.0f; }
+    const auto t = activeV7Thresholds();
+    const float mid = t.watchMv + max(1.0f, (t.alertMv - t.watchMv) * 0.45f);
+    demo.gasActive = true;
+    demo.gasTargetMv = static_cast<uint16_t>(lroundf(min(mid, t.alertMv - 1.0f)));
+    demo.gasJitter = false;
+    policy.resetPersistence();
+    Serial.printf("@V7,SCENE,WATCH,mq_mv=%u,watch_mv=%.1f,alert_mv=%.1f\n", demo.gasTargetMv, t.watchMv, t.alertMv);
+    say("v7 Tier 1 Watch scene active (GAS_WATCH without Tier 2 GAS_WARNING)");
+    return true;
+  }
+  if (!strcmp(arg, "V7 DUAL")) {
+    warmupEndUptimeMs = cloud::uptimeMs();
+    if (!calibration.valid) seedDemoCalibration();
+    demo.faultAht = false; demo.faultBmp = false; demo.faultAdcHigh = false;
+    demo.rainSpikeSamplesLeft = 0;
+    demo.tempRhActive = true; demo.targetTempC = 31.5f; demo.targetRhPct = 78.0f;
+    demo.pressureActive = true; demo.targetPressureHpa = 888.0f;
+    const auto t = activeV7Thresholds();
+    demo.gasActive = true;
+    demo.gasTargetMv = static_cast<uint16_t>(lroundf(min(static_cast<float>(ADC_WARNING_MV - 15), t.alertMv + 45.0f)));
+    demo.gasJitter = false;
+    Serial.printf("@V7,SCENE,DUAL,mq_mv=%u,alert_mv=%.1f,temp_c=31.5,rh_pct=78.0,thi_est=85.0\n",
+                  demo.gasTargetMv, t.alertMv);
+    cloud::log("warn", "v7 scene: DUAL_HAZARD (MQ above Tier 2 Alert + THI Emergency >= 81)");
+    say("v7 DUAL_HAZARD scene active (Tier 2 Gas Alert + THI Emergency)");
+    return true;
+  }
+  if (!strcmp(arg, "V7 RAIN")) {
+    warmupEndUptimeMs = cloud::uptimeMs();
+    if (!calibration.valid) seedDemoCalibration();
+    demo.faultAht = false; demo.faultBmp = false; demo.faultAdcHigh = false;
+    policy.resetPersistence();
+    policy.clearRhHistory();
+    policy.seedRhPoint(cloud::uptimeMs(), 50.0f);
+    lastRapidRhLogMs = 0;
+    demo.tempRhActive = true; demo.targetTempC = 25.5f; demo.targetRhPct = 76.0f;
+    demo.pressureActive = true; demo.targetPressureHpa = 888.0f;
+    const auto t = activeV7Thresholds();
+    // Brief 2-sample spike above Tier 2 Alert, then settles between Watch and Alert (< Alert) -> suppressed by persistence!
+    demo.gasActive = true;
+    demo.gasTargetMv = static_cast<uint16_t>(lroundf(min(static_cast<float>(ADC_WARNING_MV - 15), t.alertMv + 8.0f)));
+    demo.rainPostSpikeMv = static_cast<uint16_t>(lroundf(t.watchMv + max(1.0f, (t.alertMv - t.watchMv) * 0.4f)));
+    demo.rainSpikeSamplesLeft = 2;
+    demo.gasJitter = false;
+    Serial.printf("@V7,SCENE,RAIN,spike_mv=%u,post_mv=%u,alert_mv=%.1f,rh_jump=+26.0pct\n",
+                  demo.gasTargetMv, demo.rainPostSpikeMv, t.alertMv);
+    say("v7 RAIN scene active (+26 %RH rapid rise + 2-sample brief spike -> Tier 2 suppressed by persistence)");
+    return true;
+  }
+  if (!strcmp(arg, "V7 DRIFT")) {
+    warmupEndUptimeMs = cloud::uptimeMs();
+    if (!calibration.valid) seedDemoCalibration();
+    demo.faultAht = false; demo.faultBmp = false; demo.faultAdcHigh = false;
+    demo.rainSpikeSamplesLeft = 0;
+    if (!ahtReady && !demo.tempRhActive) { demo.tempRhActive = true; demo.targetTempC = 27.0f; demo.targetRhPct = 62.0f; }
+    if (!bmpReady && !demo.pressureActive) { demo.pressureActive = true; demo.targetPressureHpa = 888.0f; }
+    policy.setMode(v7::PolicyMode::CalibratedAuto);
+    policy.clearRolling();
+    const float base = calibration.baselineMv;
+    const float shifted = min(static_cast<float>(ADC_WARNING_MV - 80), base * 1.41f);
+    for (int i = 0; i < 16; ++i) {
+      policy.pushRollingMq(shifted + static_cast<float>((i % 5) - 2));
+    }
+    demo.driftSim = true;
+    demo.rollingDemoData = true;
+    demo.gasActive = true;
+    demo.gasTargetMv = static_cast<uint16_t>(lroundf(shifted));
+    demo.gasJitter = false;
+    Serial.printf("@V7,SCENE,DRIFT,anchor=%.1f,shifted_med=%.1f\n", base, shifted);
+    say("v7 DRIFT scene active (+41% baseline shift injected into rolling window; send DEMO V7 REANCHOR to recover)");
+    return true;
+  }
+  if (!strcmp(arg, "V7 REANCHOR")) {
+    const float fallback = demo.gasActive ? static_cast<float>(demo.gasTargetMv) : static_cast<float>(lastRealReading.mqAdcMv);
+    if (policy.reanchorFromRolling(ADC_WARNING_MV, fallback)) {
+      const auto t = activeV7Thresholds();
+      char logBuf[160];
+      snprintf(logBuf, sizeof(logBuf), "v7 Stage-1 re-anchor applied: median %.1f mV -> Watch %.1f mV, Alert %.1f mV (P90 %.1f mV)",
+               t.refBaselineMv, t.watchMv, t.alertMv, t.p90BenchmarkMv);
+      cloud::log("info", logBuf);
+      Serial.printf("@V7,REANCHORED,med=%.1f,watch=%.1f,alert=%.1f,p90=%.1f\n",
+                    t.refBaselineMv, t.watchMv, t.alertMv, t.p90BenchmarkMv);
+      say(logBuf);
+      return true;
+    }
+    Serial.println("@V7,ERROR,REANCHOR_NEED_SAMPLES");
+    say("Re-anchor failed: insufficient valid samples");
+    return false;
+  }
+  if (!strcmp(arg, "V7 PERSIST FAST")) {
+    policy.setPersistReal(false);
+    Serial.println("@V7,PERSIST,FAST");
+    say("v7 persistence set to FAST demo mode (consecutive samples, 1-sample dip bridge)");
+    return true;
+  }
+  if (!strcmp(arg, "V7 PERSIST REAL")) {
+    policy.setPersistReal(true);
+    Serial.println("@V7,PERSIST,REAL,sustain_s=1800,bridge_s=900");
+    say("v7 persistence set to REAL paper mode (30 min sustained, 15 min dip bridge)");
+    return true;
+  }
+
   Serial.println("@DEMO,ERROR,UNKNOWN_DEMO_COMMAND_TYPE_DEMO_HELP");
   say("Unknown or invalid demo command");
   return false;
@@ -1220,10 +1518,11 @@ void processRemoteCommands() {
     case CommandType::CAL_EXPORT:
       exportCalibration();
       if (calibration.valid) {
+        const auto thr = activeV7Thresholds();
         snprintf(result, sizeof(result),
-                 "sensor=%s; revision=%lu; baseline_mv=%.3f; automatic_threshold_mv=%.3f; active_threshold_mv=%.3f; sd_mv=%.3f; samples=%lu; temperature_c=%.2f; humidity_pct=%.2f",
+                 "sensor=%s; revision=%lu; baseline_mv=%.3f; v7_watch_mv=%.1f; v7_alert_mv=%.1f; v7_mode=%s; sd_mv=%.3f; samples=%lu; temperature_c=%.2f; humidity_pct=%.2f",
                  SENSOR_ID, static_cast<unsigned long>(calibrationRevision()), calibration.baselineMv,
-                 calibration.thresholdMv, warningThreshold(), calibration.sdMv,
+                 thr.watchMv, thr.alertMv, v7::modeName(policy.mode()), calibration.sdMv,
                  static_cast<unsigned long>(calibration.samples), calibration.temperatureC, calibration.humidityPercent);
       } else snprintf(result, sizeof(result), "Calibration missing for %s", SENSOR_ID);
       cloud::commandResult(command.id, Phase::COMPLETED, result);
@@ -1324,6 +1623,7 @@ void processRemoteCommands() {
 
 void handleCommand(char *command) {
   if (strcmp(command, "DEMO") == 0 || strncmp(command, "DEMO ", 5) == 0) handleDemoCommand(command);
+  else if (strcmp(command, "V7 STATUS") == 0) printV7Status();
   else if (strcmp(command, "MQ CHECK") == 0) checkMqAdc();
   else if (strcmp(command, "SENSOR STATUS") == 0) sensorStatus();
   else if (strncmp(command, "I2C RATE ", 9) == 0) setDiagnosticI2cRate(command + 9);
@@ -1365,15 +1665,16 @@ void setup() {
   Serial.begin(115200);
   delay(800);
   Serial.println("====================================================================");
-  Serial.println("Coop Monitor DEMO Firmware (Classic ESP32 DevKit + Real Sensors)");
+  Serial.println("Coop Monitor DEMO Firmware (Classic ESP32 DevKit + IEEE v7 MQ+THI Policy)");
   Serial.printf("Wire firmware %s | Cloud protocol %lu | Device default: %s\n",
                 dashboard::FIRMWARE_VERSION, static_cast<unsigned long>(dashboard::PROTOCOL_VERSION),
                 dashboard::DEFAULT_DEVICE_ID);
   Serial.println("MQ-135 output is relative gas response, NOT calibrated ammonia ppm.");
+  Serial.println("v7 Policy: Tier 1 Watch (1.25x cal / k=3 up), Tier 2 Alert (1.29x cal / k=5 / P90), THI + 2D [MQ_vp,THI].");
   Serial.printf("Pins: MQ AO(divider)->GPIO%d | I2C SDA->GPIO%d SCL->GPIO%d | SD=simulated\n",
                 MQ_ANALOG_PIN, I2C_SDA_PIN, I2C_SCL_PIN);
-  Serial.println("Demo defaults: real sensors, 15 s boot warmup, fast 10s+20s calibration.");
-  Serial.println("Type DEMO HELP (Newline enabled) for all showcase triggers.");
+  Serial.println("Demo defaults: real sensors, 15 s boot warmup, fast 10s+20s cal, fast persistence.");
+  Serial.println("Type DEMO HELP or V7 STATUS (Newline enabled) for all showcase triggers.");
   Serial.println("====================================================================");
 
   analogReadResolution(12);
@@ -1408,7 +1709,7 @@ void loop() {
   cloud::announce();
   const uint32_t now = millis();
   if (cloud::applyPendingConfig()) {
-    warningStreak = 0;
+    policy.resetPersistence();
     if (cloud::config().manual && calibration.valid && cloud::config().manualThresholdMv < calibration.baselineMv) {
       Serial.println("@CONFIG,WARNING,MANUAL_THRESHOLD_BELOW_BASELINE");
       cloud::log("warn", "Manual threshold is below the calibrated baseline");

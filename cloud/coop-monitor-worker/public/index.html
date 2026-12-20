@@ -6,11 +6,11 @@
 <meta name="color-scheme" content="light dark">
 <title>Coop Monitor</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/style.css?v=7697fbe60a55">
+<link rel="stylesheet" href="/style.css?v=e7c2b3473a2c">
 <link rel="stylesheet" href="/history.css?v=65eb892ea674">
 <link rel="stylesheet" href="/console.css?v=6c0d383b97a7">
 <link rel="stylesheet" href="/archives.css?v=d30631f478c4">
-<script type="module" src="/app.js?v=153a4109df43"></script>
+<script type="module" src="/app.js?v=9c2f4b01b68c"></script>
 </head>
 <body>
 <header class="app-header">
@@ -88,8 +88,9 @@
   </div>
   <div id="trend-legend" class="chart-legend" aria-hidden="true">
     <span class="legend-item" data-legend="line"><span class="legend-line"></span>Reading</span>
-    <span class="legend-item" data-legend="threshold"><span class="legend-threshold"></span>Warning threshold</span>
-    <span class="legend-item" data-legend="warning"><span class="legend-warning"></span>Gas warning</span>
+    <span class="legend-item" data-legend="threshold"><span class="legend-threshold"></span>Alert threshold</span>
+    <span class="legend-item" data-legend="watch"><span class="legend-watch"></span>Gas watch (Tier 1)</span>
+    <span class="legend-item" data-legend="warning"><span class="legend-warning"></span>Gas warning (Tier 2)</span>
   </div>
   <div id="trend-thi" class="thi-summary" role="group" aria-label="Time in each THI band" hidden></div>
   <p id="trend-note" class="small trend-note" hidden></p>
@@ -111,7 +112,7 @@
   <dl class="dl-grid" data-calibration-values></dl>
   <details class="disclosure">
     <summary>Details and how warnings work</summary>
-    <p class="small">The automatic warning threshold is the higher of baseline +15% or baseline +3 standard deviations. The threshold shown is the one the device used for its latest reading. Reference temperature and humidity were recorded during calibration.</p>
+    <p class="small">Production firmware sets the automatic warning threshold at the higher of baseline +15% or +3 SD; v7 demo firmware uses the two-tier policy (Tier 1 Watch at 1.25× baseline, Tier 2 Alert at 1.29× baseline or re-anchored P90 with persistence). The threshold shown is the one used for the latest reading.</p>
     <dl class="dl-grid" data-calibration-extra></dl>
   </details>
 </article>
@@ -242,7 +243,7 @@
 </article>
 <article class="card"><div class="card-heading"><h2>Command history</h2><span class="small">Newest first</span></div><ul id="commands" class="command-list" aria-live="polite"></ul></article>
 </div>
-<article id="firmware-logs" class="card"><div class="card-heading"><h2>Firmware logs</h2><div id="log-filter" class="segmented" role="group" aria-label="Show log lines"><button type="button" class="selected" aria-pressed="true" data-filter="all">All</button><button type="button" aria-pressed="false" data-filter="problems">Warnings and errors</button></div></div><p class="small">Messages from the device over the last 24 hours, newest at the bottom. Up to 60 messages per hour are kept for each device; any beyond that are not stored.</p><div id="logs" role="log" aria-label="Firmware log lines" tabindex="0"></div></article>
+<article id="firmware-logs" class="card"><div class="card-heading"><h2>Firmware logs</h2><div id="log-filter" class="segmented" role="group" aria-label="Show log lines"><button type="button" class="selected" aria-pressed="true" data-filter="all">All</button><button type="button" aria-pressed="false" data-filter="problems">Warnings and errors</button></div></div><p class="small">Messages from the device over the last 24 hours, newest at the bottom. Up to 60 messages per hour are kept for production devices (300/hr for demo firmware); any beyond that are not stored.</p><div id="logs" role="log" aria-label="Firmware log lines" tabindex="0"></div></article>
 </div>
 </section>
 <section id="settings" class="tab" aria-label="Settings" hidden>
@@ -253,7 +254,7 @@
 <fieldset class="settings-group"><legend>Gas warning threshold</legend>
 <select id="threshold-mode" hidden aria-hidden="true" tabindex="-1"><option value="automatic">Automatic</option><option value="manual">Manual</option></select>
 <div class="choice-cards">
-<label class="choice-card"><input type="radio" name="threshold-choice" value="automatic"><span class="choice-body"><span class="choice-title">Automatic</span><span class="choice-text">Set from the calibration: the higher of baseline +15 % or baseline + 3 standard deviations.</span></span></label>
+<label class="choice-card"><input type="radio" name="threshold-choice" value="automatic"><span class="choice-body"><span class="choice-title">Automatic</span><span class="choice-text">Set from the calibration: baseline +15% / +3 SD on field firmware, or v7 two-tier Watch (1.25×) / Alert (1.29×) on demo v1.3+.</span></span></label>
 <label class="choice-card"><input type="radio" name="threshold-choice" value="manual"><span class="choice-body"><span class="choice-title">Manual</span><span class="choice-text">You choose a fixed value in mV. It does not change when you recalibrate.</span></span></label>
 </div>
 <div id="manual-field" class="field manual-field" hidden><label for="manual-threshold">Manual threshold (mV)</label><input id="manual-threshold" type="number" inputmode="numeric" min="10" max="2399" step="1" aria-describedby="manual-help manual-relative manual-error"><p id="manual-help" class="field-help">10–2399 mV, measured at the board’s divided sensor input (the same scale as the gas readings). This is a relative gas response, not ammonia ppm.</p><p id="manual-relative" class="field-help manual-relative" hidden></p><p id="manual-error" class="field-error" role="alert"></p></div>
@@ -271,11 +272,11 @@
 </form>
 </article>
 <article class="card" data-calibration-panel><div class="card-heading"><h2>Current calibration</h2><span class="small">Read only</span></div><p class="small" data-calibration-status>No device report yet.</p><dl class="calibration-values" data-calibration-values></dl><p class="small">Choosing a manual threshold: multiply the baseline by how far above clean air a warning should start, for example 800 mV × 1.25 = 1000 mV. Recalibrating does not change a saved manual threshold, so check it again after a new calibration.</p></article>
-<article id="alerts-card" class="card alerts-card"><div class="card-heading"><div><h2>Gas warning alerts</h2><p class="small">A message when a gas warning lasts. The server checks every 5 minutes, so it works with the dashboard closed. Applies to every device.</p></div><span id="alerts-dirty" class="badge warn dot" hidden>Unsaved changes</span></div>
+<article id="alerts-card" class="card alerts-card"><div class="card-heading"><div><h2>Coop alerts (Gas &amp; Heat / THI)</h2><p class="small">Discord messages when a gas warning or laying-hen heat stress (THI) lasts. The server checks every 5 minutes, so it works with the dashboard closed. Applies to every device.</p></div><span id="alerts-dirty" class="badge warn dot" hidden>Unsaved changes</span></div>
 <div id="alerts-delivery" class="sync-status muted" role="status" aria-live="polite"></div>
 <p id="alerts-loading" class="small">Loading alert settings…</p>
 <form id="alerts-form" class="settings-form alerts-form" novalidate hidden>
-<label class="alerts-switch"><input id="alerts-enabled" type="checkbox"><span><span class="choice-title">Send gas warning alerts</span><span class="choice-text">Off: no gas warning messages are sent. Offline and back-online messages still use the service below.</span></span></label>
+<label class="alerts-switch"><input id="alerts-enabled" type="checkbox"><span><span class="choice-title">Send gas warning alerts (MQ-135)</span><span class="choice-text">Off: no gas warning messages are sent. Heat-stress (THI) and offline notices are configured below.</span></span></label>
 <div class="alerts-layout">
 <div class="alerts-main">
 <fieldset class="settings-group"><legend>Where to send</legend>
@@ -283,32 +284,40 @@
 <div class="field"><label for="alerts-channel">Send via</label><select id="alerts-channel" aria-describedby="alerts-channel-help"></select><p id="alerts-channel-help" class="field-help">Only Discord for now. Other services can be added later.</p></div>
 <div class="field"><label for="alerts-discord-channel">Discord channel ID <span class="optional">(optional)</span></label><input id="alerts-discord-channel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="24" placeholder="Bot’s default channel" aria-describedby="alerts-discord-help alerts-discord-error"><p id="alerts-discord-help" class="field-help"></p><p id="alerts-discord-error" class="field-error" role="alert"></p></div>
 </div>
-<div class="field alerts-narrow"><label for="alerts-mention">Mention</label><select id="alerts-mention" aria-describedby="alerts-mention-help"><option value="none">Nobody</option><option value="here">@here (members who are online)</option><option value="everyone">@everyone</option></select><p id="alerts-mention-help" class="field-help">A mention notifies phones even when the channel is muted. Only the warning and its reminders mention; the end message never does. The bot needs the “Mention @everyone, @here and All Roles” permission, otherwise the text appears without notifying.</p></div>
+<div class="field alerts-narrow"><label for="alerts-mention">Mention</label><select id="alerts-mention" aria-describedby="alerts-mention-help"><option value="none">Nobody</option><option value="here">@here (members who are online)</option><option value="everyone">@everyone</option></select><p id="alerts-mention-help" class="field-help">A mention notifies phones even when the channel is muted. Only warnings and reminders mention; end messages never do. The bot needs the “Mention @everyone, @here and All Roles” permission, otherwise the text appears without notifying.</p></div>
 </fieldset>
-<fieldset class="settings-group"><legend>When to send</legend>
+<fieldset class="settings-group"><legend>When to send (Gas warning)</legend>
 <div class="field-row settings-row">
-<div class="field"><label for="alerts-after">Send after the warning has lasted (minutes)</label><input id="alerts-after" type="number" inputmode="numeric" min="5" max="720" step="1" required aria-describedby="alerts-after-help alerts-after-error"><div class="alerts-presets" role="group" aria-label="Common wait times"><button type="button" class="quiet small" data-minutes="15">15 min</button><button type="button" class="quiet small" data-minutes="30">30 min</button><button type="button" class="quiet small" data-minutes="60">1 h</button><button type="button" class="quiet small" data-minutes="120">2 h</button></div><p id="alerts-after-help" class="field-help">5–720 minutes of unbroken warning.</p><p id="alerts-after-error" class="field-error" role="alert"></p></div>
-<div class="field"><label for="alerts-remind">Remind while it continues</label><select id="alerts-remind" aria-describedby="alerts-remind-help"><option value="0">No reminders</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option><option value="120">Every 2 hours</option><option value="180">Every 3 hours</option><option value="360">Every 6 hours</option><option value="720">Every 12 hours</option></select><p id="alerts-remind-help" class="field-help">Repeats the warning message, with the time so far.</p></div>
+<div class="field"><label for="alerts-after">Send after the warning has lasted (minutes)</label><input id="alerts-after" type="number" inputmode="numeric" min="5" max="720" step="1" required aria-describedby="alerts-after-help alerts-after-error"><div class="alerts-presets" role="group" aria-label="Common wait times"><button type="button" class="quiet small" data-minutes="15">15 min</button><button type="button" class="quiet small" data-minutes="30">30 min</button><button type="button" class="quiet small" data-minutes="60">1 h</button><button type="button" class="quiet small" data-minutes="120">2 h</button></div><p id="alerts-after-help" class="field-help">5–720 minutes of unbroken Tier 2 gas warning (v7 recommends 30 min).</p><p id="alerts-after-error" class="field-error" role="alert"></p></div>
+<div class="field"><label for="alerts-remind">Remind while it continues</label><select id="alerts-remind" aria-describedby="alerts-remind-help"><option value="0">No reminders</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option><option value="120">Every 2 hours</option><option value="180">Every 3 hours</option><option value="360">Every 6 hours</option><option value="720">Every 12 hours</option></select><p id="alerts-remind-help" class="field-help">Repeats ongoing gas and THI alerts with the elapsed time.</p></div>
 </div>
 <p id="alerts-timing" class="settings-summary" aria-live="polite"></p>
 </fieldset>
-<fieldset class="settings-group"><legend>Message</legend>
-<div class="field"><div class="alerts-label-row"><label for="alerts-template">Warning message</label><span id="alerts-template-count" class="small"></span></div><textarea id="alerts-template" rows="6" maxlength="1500" spellcheck="true" aria-describedby="alerts-template-help alerts-template-error"></textarea><p id="alerts-template-help" class="field-help">Discord formatting works, for example **bold**. Values in {braces} are filled in when the message is sent.</p><p id="alerts-template-error" class="field-error" role="alert"></p></div>
+<fieldset class="settings-group"><legend>Heat-stress alerts (Laying-hen THI)</legend>
+<label class="alerts-check"><input id="alerts-thi-enabled" type="checkbox"> Send independent laying-hen heat-stress (THI) alerts</label>
+<div class="field-row settings-row">
+<div class="field"><label for="alerts-thi-threshold">Trigger band (Kim et al., 2024)</label><select id="alerts-thi-threshold" aria-describedby="alerts-thi-threshold-help"><option value="emergency">Emergency (THI ≥ 81)</option><option value="danger">Danger or above (THI ≥ 75)</option></select><p id="alerts-thi-threshold-help" class="field-help">Emergency (≥ 81) avoids daily afternoon noise in warm highland coops.</p></div>
+<div class="field"><label for="alerts-thi-after">Send after THI stays high (minutes)</label><input id="alerts-thi-after" type="number" inputmode="numeric" min="5" max="720" step="1" required aria-describedby="alerts-thi-after-help alerts-thi-after-error"><div class="alerts-presets alerts-thi-presets" role="group" aria-label="Common THI wait times"><button type="button" class="quiet small" data-thi-minutes="15">15 min</button><button type="button" class="quiet small" data-thi-minutes="30">30 min</button><button type="button" class="quiet small" data-thi-minutes="60">1 h</button></div><p id="alerts-thi-after-help" class="field-help">5–720 minutes continuously above the chosen THI band.</p><p id="alerts-thi-after-error" class="field-error" role="alert"></p></div>
+</div>
+<p id="alerts-thi-timing" class="settings-summary" aria-live="polite"></p>
+</fieldset>
+<fieldset class="settings-group"><legend>Gas warning message</legend>
+<div class="field"><div class="alerts-label-row"><label for="alerts-template">Warning message</label><span id="alerts-template-count" class="small"></span></div><textarea id="alerts-template" rows="6" maxlength="1500" spellcheck="true" aria-describedby="alerts-template-help alerts-template-error"></textarea><p id="alerts-template-help" class="field-help">Discord formatting works, for example **bold**. Values in {braces} (including {thi}, {thi_band}, {vapor_pressure} and {coop_state}) are filled in when sent.</p><p id="alerts-template-error" class="field-error" role="alert"></p></div>
 <div class="alerts-vars"><p class="small" id="alerts-vars-label">Insert a value at the cursor:</p><div id="alerts-vars" class="alerts-chips" role="group" aria-labelledby="alerts-vars-label"></div></div>
-<label class="alerts-check"><input id="alerts-send-ended" type="checkbox"> Also send a message when the warning ends</label>
-<div id="alerts-ended-field" class="field"><div class="alerts-label-row"><label for="alerts-ended">End message</label><span id="alerts-ended-count" class="small"></span></div><textarea id="alerts-ended" rows="2" maxlength="1500" spellcheck="true" aria-describedby="alerts-ended-error"></textarea><p id="alerts-ended-error" class="field-error" role="alert"></p></div>
+<label class="alerts-check"><input id="alerts-send-ended" type="checkbox"> Also send a message when gas or THI alerts end</label>
+<div id="alerts-ended-field" class="field"><div class="alerts-label-row"><label for="alerts-ended">Gas end message</label><span id="alerts-ended-count" class="small"></span></div><textarea id="alerts-ended" rows="2" maxlength="1500" spellcheck="true" aria-describedby="alerts-ended-error"></textarea><p id="alerts-ended-error" class="field-error" role="alert"></p></div>
 <button id="alerts-defaults" type="button" class="quiet small">Restore the default texts</button>
 </fieldset>
 </div>
 <aside class="alerts-preview-panel" aria-labelledby="alerts-preview-title">
-<div class="alerts-preview-head"><h3 id="alerts-preview-title" class="section-title">Preview</h3><div id="alerts-preview-kind" class="segmented" role="group" aria-label="Preview message"><button type="button" class="selected" aria-pressed="true" data-kind="warning">Warning</button><button type="button" aria-pressed="false" data-kind="ended">End</button></div></div>
+<div class="alerts-preview-head"><h3 id="alerts-preview-title" class="section-title">Preview</h3><div id="alerts-preview-kind" class="segmented" role="group" aria-label="Preview message"><button type="button" class="selected" aria-pressed="true" data-kind="warning">Gas</button><button type="button" aria-pressed="false" data-kind="thi">Heat (THI)</button><button type="button" aria-pressed="false" data-kind="ended">End</button></div></div>
 <div id="alerts-preview" class="alerts-preview" aria-live="polite"></div>
 <p id="alerts-preview-note" class="small"></p>
 <p class="small">The last line is always added: MQ-135 gives a relative gas response, not ammonia ppm.</p>
 </aside>
 </div>
 <div class="settings-actions"><button id="alerts-save" class="primary" disabled>Save alert settings</button><button id="alerts-discard" type="button" class="quiet" disabled>Discard changes</button><button id="alerts-test" type="button" class="alerts-test">Send test message</button></div>
-<p class="small">“Send test message” uses the text above, even unsaved, and the selected device’s latest reading. It is marked as a test and never notifies anyone.</p>
+<p class="small">“Send test message” sends the currently previewed message (Gas, Heat THI, or End), even unsaved, using the selected device’s latest reading. It is marked as a test and never notifies anyone.</p>
 </form>
 </article>
 </div>

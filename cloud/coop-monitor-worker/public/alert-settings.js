@@ -1,9 +1,11 @@
-// Gas-warning alert settings and message templates, shared by the Worker (src/notify.js, src/gas-alerts.js)
-// and the dashboard Settings tab (alerts.js). No DOM and no Worker APIs here.
+// Gas-warning and laying-hen THI alert settings and message templates, shared by the Worker
+// (src/notify.js, src/gas-alerts.js, src/thi-alerts.js) and the dashboard Settings tab (alerts.js).
+// No DOM and no Worker APIs here.
 //
 // Settings are global (every device), stored by the Worker in D1 system_state under 'alert_settings'.
-// The firmware decides when a GAS_WARNING exists; these settings only decide when and how the server tells people.
+// The firmware decides when a GAS_WARNING exists; THI is computed from AHT20 temperature and humidity.
 // Every message ends with SCOPE_FOOTER: MQ-135 is a relative gas response, never calibrated ammonia ppm.
+import { coopHazardState, readingThi, readingVaporPressure, thiBand } from './thi.js?v=da09b2945eca';
 
 // Delivery services. Add one here and a sender in src/notify.js to offer it in the dashboard.
 export const ALERT_CHANNELS = Object.freeze({ discord: { name: 'Discord' } });
@@ -11,39 +13,54 @@ export const CHECK_EVERY_MINUTES = 5; // the Worker's alert cron (src/gas-alerts
 export const AFTER_MINUTES = Object.freeze([5, 720]);
 export const REMIND_MINUTES = Object.freeze([0, 30, 60, 120, 180, 360, 720]); // 0 = no reminders
 export const MENTIONS = Object.freeze(['none', 'here', 'everyone']);
+export const THI_THRESHOLDS = Object.freeze({ emergency: 81, danger: 75 });
 export const TEMPLATE_MAX = 1500;
 export const DISCORD_MAX = 2000;
 export const SCOPE_FOOTER = '-# MQ-135 relative gas response, not calibrated ammonia ppm.';
-export const TEST_HEADER = '🧪 **Test message from the dashboard.** No gas warning is behind it.';
+export const TEST_HEADER = '🧪 **Test message from the dashboard.** No active coop alert is behind it.';
 
 export const DEFAULT_WARNING_TEMPLATE = [
-  '⚠️ **Gas warning ongoing for {elapsed}** · {device}',
+  '⚠️ **Gas warning ongoing for {elapsed}** · {device} ({coop_state})',
   'Warning started {since} ({since_relative}).',
-  'Latest MQ-135 reading {time}: {gas_mv} at the ADC input ({ratio} baseline), warning threshold {threshold_mv}.',
+  'Latest MQ-135 reading {time}: {gas_mv} at the ADC input ({ratio} baseline), Tier 2 alert threshold {threshold_mv}.',
+  'Thermal context: {temperature}, {humidity} · THI {thi} ({thi_band}) · Vapor pressure {vapor_pressure}.',
   'Check ventilation and litter in the coop.',
 ].join('\n');
-export const DEFAULT_ENDED_TEMPLATE = '✅ Gas warning no longer continuous · {device} · latest status `{status}` {time}.';
+export const DEFAULT_ENDED_TEMPLATE = '✅ Gas warning no longer continuous · {device} · latest status `{status}` · THI {thi} ({thi_band}) {time}.';
+export const DEFAULT_THI_WARNING_TEMPLATE = [
+  '🌡️ **Heat stress ({thi_band}) ongoing for {elapsed}** · {device} ({coop_state})',
+  'Started {since} ({since_relative}).',
+  'Latest reading {time}: THI {thi} ({thi_band}) · {temperature}, {humidity} · Vapor pressure {vapor_pressure}.',
+  'Gas context: {gas_mv} ({ratio} baseline, status `{status}`).',
+  'Check coop airflow, shading, and drinking water.',
+].join('\n');
+export const DEFAULT_THI_ENDED_TEMPLATE = '✅ Heat stress below threshold · {device} · THI {thi} ({thi_band}) {time}.';
 
 // [name, description, example]. Examples drive the dashboard help; real values come from messageVariables().
 export const TEMPLATE_VARIABLES = Object.freeze([
   ['device', 'Device name', 'Coop 1 (coop-monitor-01)'],
-  ['elapsed', 'How long the warning has lasted so far', '1 h 5 min'],
-  ['duration', 'Your wait time from this form', '1 hour'],
-  ['since', 'When the warning started, in each reader’s own time zone', '18 Nov 2026 14:00'],
+  ['elapsed', 'How long the alert has lasted so far', '1 h 5 min'],
+  ['duration', 'Your wait time from this form', '30 minutes'],
+  ['since', 'When the alert started, in each reader’s own time zone', '18 Nov 2026 14:00'],
   ['since_relative', 'The same, as a relative time', '1 hour ago'],
   ['time', 'Time of the latest reading', '15:05'],
   ['gas_mv', 'Latest MQ-135 value at the ADC input', '812 mV'],
-  ['threshold_mv', 'Warning threshold in use', '760 mV'],
-  ['ratio', 'Latest value divided by the clean-air baseline', '1.21×'],
+  ['threshold_mv', 'Tier 2 warning threshold in use', '768 mV'],
+  ['ratio', 'Latest value divided by the baseline', '1.21×'],
   ['temperature', 'Air temperature', '28.4 °C'],
   ['humidity', 'Relative humidity', '70 %'],
+  ['thi', 'Laying-hen heat-stress index (THI)', '78.6'],
+  ['thi_band', 'Laying-hen THI band (Comfort / Alert / Danger / Emergency)', 'Danger'],
+  ['vapor_pressure', 'Water vapor pressure (e, hPa)', '27.1 hPa'],
+  ['coop_state', '2-D MQ + THI coop state (Normal / Gas watch / Gas alert / Heat stress / Dual hazard)', 'Dual hazard'],
   ['status', 'Latest device status (useful in the end message)', 'OK'],
 ]);
 const KNOWN = new Set(TEMPLATE_VARIABLES.map(([name]) => name));
 
 export function defaultAlertSettings(afterMinutes = 60) {
   return { enabled: true, channel: 'discord', discordChannelId: '', afterMinutes, remindEveryMinutes: 0, mention: 'none',
-    warningTemplate: DEFAULT_WARNING_TEMPLATE, sendEnded: true, endedTemplate: DEFAULT_ENDED_TEMPLATE };
+    warningTemplate: DEFAULT_WARNING_TEMPLATE, sendEnded: true, endedTemplate: DEFAULT_ENDED_TEMPLATE,
+    thiEnabled: true, thiThreshold: 'emergency', thiAfterMinutes: 30 };
 }
 
 export const unknownVariables = template => [...new Set([...String(template).matchAll(/\{([A-Za-z_]+)\}/g)].map(m => m[1]).filter(n => !KNOWN.has(n)))];
@@ -76,9 +93,18 @@ export function checkAlertSettings(value) {
   const warning = templateError(v.warningTemplate, true), ended = templateError(v.endedTemplate, v.sendEnded === true);
   if (warning) errors.warningTemplate = warning;
   if (ended) errors.endedTemplate = ended;
+  const thiEnabled = v.thiEnabled === undefined ? true : v.thiEnabled;
+  if (typeof thiEnabled !== 'boolean') errors.thiEnabled = 'Choose whether heat-stress (THI) alerts are on.';
+  const thiThreshold = v.thiThreshold === undefined ? 'emergency' : v.thiThreshold;
+  if (!Object.hasOwn(THI_THRESHOLDS, thiThreshold)) errors.thiThreshold = 'Choose Emergency (≥ 81) or Danger (≥ 75).';
+  const thiAfterMinutes = v.thiAfterMinutes === undefined ? 30 : v.thiAfterMinutes;
+  if (!Number.isSafeInteger(thiAfterMinutes) || thiAfterMinutes < AFTER_MINUTES[0] || thiAfterMinutes > AFTER_MINUTES[1]) {
+    errors.thiAfterMinutes = `Enter a whole number of minutes from ${AFTER_MINUTES[0]} to ${AFTER_MINUTES[1]}.`;
+  }
   if (Object.keys(errors).length) return { settings: null, errors };
   return { settings: { enabled: v.enabled, channel: v.channel, discordChannelId: channelId, afterMinutes: v.afterMinutes, remindEveryMinutes: v.remindEveryMinutes,
-    mention: v.mention, warningTemplate: v.warningTemplate, sendEnded: v.sendEnded, endedTemplate: v.endedTemplate }, errors };
+    mention: v.mention, warningTemplate: v.warningTemplate, sendEnded: v.sendEnded, endedTemplate: v.endedTemplate,
+    thiEnabled, thiThreshold, thiAfterMinutes }, errors };
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -105,6 +131,7 @@ const fixed = (value, digits, unit) => Number.isFinite(value) ? `${value.toFixed
 // reading: an unpacked sample with `time` (ms). since: episode start in ms (or null for an unknown start).
 export function messageVariables({ device, reading, since = null, sinceIsLowerBound = false, afterMinutes, now }) {
   const r = reading ?? {}, latest = Number.isFinite(r.time) ? r.time : now, start = Number.isFinite(since) ? since : null;
+  const thiVal = readingThi(r), band = thiBand(thiVal), vp = readingVaporPressure(r), hazard = coopHazardState(r);
   return {
     device: deviceName(device),
     elapsed: start === null ? 'n/a' : elapsedText(latest - start),
@@ -117,6 +144,10 @@ export function messageVariables({ device, reading, since = null, sinceIsLowerBo
     ratio: fixed(r.mqRatio, 2, '×'),
     temperature: fixed(r.ahtTemperatureC ?? r.bmpTemperatureC, 1, ' °C'),
     humidity: fixed(r.humidityPct, 0, ' %'),
+    thi: fixed(thiVal, 1, ''),
+    thi_band: band ? band.label : 'n/a',
+    vapor_pressure: fixed(vp, 1, ' hPa'),
+    coop_state: hazard ? hazard.label : 'n/a',
     status: typeof r.status === 'string' && r.status ? r.status : 'unknown',
   };
 }

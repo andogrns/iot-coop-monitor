@@ -3,14 +3,14 @@
 // so the preview shows what the server sends.
 //
 //   createAlertsTab({ api, send, current, now }) -> { load({ force }), sync(device) }
-import { ALERT_CHANNELS, CHECK_EVERY_MINUTES, TEMPLATE_MAX, TEMPLATE_VARIABLES, buildMessage, checkAlertSettings, defaultAlertSettings, durationText, messageVariables } from './alert-settings.js?v=56c8946ef927';
-import { formatDateTime, formatTime, relativeTime } from './format.js?v=0242141ec619';
-import { el, notice } from './ui.js?v=c84da061d886';
+import { ALERT_CHANNELS, CHECK_EVERY_MINUTES, DEFAULT_THI_WARNING_TEMPLATE, TEMPLATE_MAX, TEMPLATE_VARIABLES, THI_THRESHOLDS, buildMessage, checkAlertSettings, defaultAlertSettings, durationText, messageVariables } from './alert-settings.js?v=ccf1d4101324';
+import { formatDateTime, formatTime, relativeTime } from './format.js?v=ce74afa50658';
+import { el, notice } from './ui.js?v=681ee03fa2aa';
 
 const $ = id => document.getElementById(id);
-const KIND_TEXT = { warning: 'gas warning', reminder: 'reminder', ended: 'end message', offline: 'offline notice', online: 'back-online notice', test: 'test message' };
-const SAMPLE = { mqMv: 812, mqThresholdMv: 760, mqRatio: 1.21, ahtTemperatureC: 28.4, humidityPct: 70, status: 'GAS_WARNING' };
-const FIELD_INPUT = { discordChannelId: 'alerts-discord-channel', afterMinutes: 'alerts-after', warningTemplate: 'alerts-template', endedTemplate: 'alerts-ended' };
+const KIND_TEXT = { warning: 'gas warning', reminder: 'gas reminder', ended: 'gas end message', thi_warning: 'heat-stress (THI) alert', thi_reminder: 'THI reminder', thi_ended: 'THI end message', offline: 'offline notice', online: 'back-online notice', test: 'test message' };
+const SAMPLE = { mqMv: 812, mqThresholdMv: 768, mqRatio: 1.21, ahtTemperatureC: 31.5, humidityPct: 78, status: 'GAS_WARNING' };
+const FIELD_INPUT = { discordChannelId: 'alerts-discord-channel', afterMinutes: 'alerts-after', thiAfterMinutes: 'alerts-thi-after', warningTemplate: 'alerts-template', endedTemplate: 'alerts-ended' };
 const TEST_COOLDOWN_MS = 10000;
 const SETTING_KEYS = Object.keys(defaultAlertSettings());
 const comparable = v => typeof v === 'string' ? v.trim() : v;
@@ -19,6 +19,7 @@ const same = (a, b) => Boolean(a && b) && SETTING_KEYS.every(k => comparable(a[k
 export function createAlertsTab({ api, send, current, now = Date.now }) {
   const form = $('alerts-form'), enabled = $('alerts-enabled'), channel = $('alerts-channel'), channelId = $('alerts-discord-channel');
   const mention = $('alerts-mention'), after = $('alerts-after'), remind = $('alerts-remind'), template = $('alerts-template');
+  const thiEnabled = $('alerts-thi-enabled'), thiThreshold = $('alerts-thi-threshold'), thiAfter = $('alerts-thi-after');
   const sendEnded = $('alerts-send-ended'), ended = $('alerts-ended'), save = $('alerts-save'), discard = $('alerts-discard'), testButton = $('alerts-test');
   let overview = null, saved = null, revision = 0, loading = null, previewKind = 'warning', lastText = template, previewDevice = null, testing = false;
 
@@ -44,7 +45,8 @@ export function createAlertsTab({ api, send, current, now = Date.now }) {
   // ---- Reading and checking the form ----
   const whole = raw => /^\d+$/.test(String(raw).trim()) ? Number(raw) : NaN;
   const read = () => ({ enabled: enabled.checked, channel: channel.value, discordChannelId: channelId.value, afterMinutes: whole(after.value),
-    remindEveryMinutes: Number(remind.value), mention: mention.value, warningTemplate: template.value, sendEnded: sendEnded.checked, endedTemplate: ended.value });
+    remindEveryMinutes: Number(remind.value), mention: mention.value, warningTemplate: template.value, sendEnded: sendEnded.checked, endedTemplate: ended.value,
+    thiEnabled: thiEnabled.checked, thiThreshold: thiThreshold.value, thiAfterMinutes: whole(thiAfter.value) });
 
   function setError(id, text, show) {
     const input = $(id), field = input.closest('.field');
@@ -63,8 +65,9 @@ export function createAlertsTab({ api, send, current, now = Date.now }) {
     $('alerts-ended-field').hidden = !sendEnded.checked;
     $('alerts-template-count').textContent = `${template.value.length} / ${TEMPLATE_MAX}`;
     $('alerts-ended-count').textContent = `${ended.value.length} / ${TEMPLATE_MAX}`;
-    form.classList.toggle('alerts-off', !enabled.checked);
+    form.classList.toggle('alerts-off', !enabled.checked && !thiEnabled.checked);
     timing(value);
+    thiTiming(value);
     preview(value);
     const valid = Boolean(settings), dirty = saved !== null && !same(value, saved);
     save.disabled = !dirty || !valid; discard.disabled = !dirty; $('alerts-dirty').hidden = !dirty;
@@ -76,13 +79,21 @@ export function createAlertsTab({ api, send, current, now = Date.now }) {
 
   function timing(v) {
     const box = $('alerts-timing');
-    if (!v.enabled) { box.textContent = 'Alerts are off. No gas warning message is sent.'; return; }
+    if (!v.enabled) { box.textContent = 'Gas alerts are off. No gas warning message is sent.'; return; }
     if (!Number.isSafeInteger(v.afterMinutes)) { box.textContent = 'Enter a wait time to see when a message goes out.'; return; }
     const parts = [`A message goes out once a device has reported a gas warning for ${durationText(v.afterMinutes)} without a break. The server checks every ${CHECK_EVERY_MINUTES} minutes, so it can arrive up to ${CHECK_EVERY_MINUTES} minutes later.`];
     if (v.remindEveryMinutes) parts.push(`While the warning continues, it is repeated every ${v.remindEveryMinutes === 60 ? 'hour' : durationText(v.remindEveryMinutes)}.`);
     parts.push(v.sendEnded ? 'When the warning stops, the end message follows.' : 'Nothing is sent when the warning stops.');
     parts.push('A normal reading, or more than 10 minutes without readings, starts the count again.');
     box.textContent = parts.join(' ');
+  }
+  function thiTiming(v) {
+    const box = $('alerts-thi-timing');
+    if (!v.thiEnabled) { box.textContent = 'Heat-stress (THI) alerts are off.'; return; }
+    if (!Number.isSafeInteger(v.thiAfterMinutes)) { box.textContent = 'Enter a wait time to see when a THI alert goes out.'; return; }
+    const minVal = THI_THRESHOLDS[v.thiThreshold] ?? 81;
+    const bandText = v.thiThreshold === 'danger' ? `Danger or above (THI ≥ ${minVal})` : `Emergency (THI ≥ ${minVal})`;
+    box.textContent = `Sends an independent Discord alert once laying-hen THI stays at ${bandText} for ${durationText(v.thiAfterMinutes)} continuously (checked every ${CHECK_EVERY_MINUTES} minutes).`;
   }
 
   // ---- Preview: the exact message text, with Discord time tokens and **bold** shown as Discord would ----
@@ -107,15 +118,21 @@ export function createAlertsTab({ api, send, current, now = Date.now }) {
     const d = current(), latest = d?.latestReading, time = Date.parse(latest?.estimatedAt ?? '');
     const real = Boolean(latest && Number.isFinite(time));
     const reading = real ? { ...latest, time } : { ...SAMPLE, time: now() };
-    const minutes = Number.isSafeInteger(v.afterMinutes) ? v.afterMinutes : 60;
+    const isEnd = previewKind === 'ended', isThi = previewKind === 'thi';
+    const minutes = isThi
+      ? (Number.isSafeInteger(v.thiAfterMinutes) ? v.thiAfterMinutes : 30)
+      : (Number.isSafeInteger(v.afterMinutes) ? v.afterMinutes : 60);
     const device = d ? { deviceId: d.deviceId, label: d.label } : { deviceId: 'coop-monitor-01', label: 'Coop' };
     const vars = messageVariables({ device, reading, since: reading.time - minutes * 60000, afterMinutes: minutes, now: now() });
-    const isEnd = previewKind === 'ended';
-    const text = buildMessage(isEnd ? v.endedTemplate : v.warningTemplate, vars, { mention: isEnd ? 'none' : v.mention });
+    const tpl = isEnd ? v.endedTemplate : isThi ? DEFAULT_THI_WARNING_TEMPLATE : v.warningTemplate;
+    const text = buildMessage(tpl, vars, { mention: isEnd ? 'none' : v.mention });
     const box = $('alerts-preview');
     box.replaceChildren(...text.split('\n').map(line));
-    box.classList.toggle('muted', isEnd && !v.sendEnded);
-    $('alerts-preview-note').textContent = (isEnd && !v.sendEnded ? 'The end message is switched off, so this is not sent. ' : '')
+    box.classList.toggle('muted', (isEnd && !v.sendEnded) || (isThi && !v.thiEnabled) || (!isEnd && !isThi && !v.enabled));
+    const offNote = isEnd && !v.sendEnded ? 'The end message is switched off, so this is not sent. '
+      : isThi && !v.thiEnabled ? 'Heat-stress (THI) alerts are switched off, so this is not sent. '
+      : !isEnd && !isThi && !v.enabled ? 'Gas warning alerts are switched off, so this is not sent. ' : '';
+    $('alerts-preview-note').textContent = offNote
       + (real ? `Values from ${d.label}’s latest reading (${formatDateTime(time)}); a real alert uses the readings at that time.` : 'Example values: no reading is available yet.');
     previewDevice = d?.deviceId ?? null;
   }
@@ -153,6 +170,7 @@ export function createAlertsTab({ api, send, current, now = Date.now }) {
   function fill(s) {
     enabled.checked = s.enabled; channel.value = s.channel; channelId.value = s.discordChannelId; mention.value = s.mention; after.value = s.afterMinutes;
     remind.value = String(s.remindEveryMinutes); template.value = s.warningTemplate; sendEnded.checked = s.sendEnded; ended.value = s.endedTemplate;
+    thiEnabled.checked = s.thiEnabled ?? true; thiThreshold.value = s.thiThreshold ?? 'emergency'; thiAfter.value = s.thiAfterMinutes ?? 30;
     for (const id of Object.values(FIELD_INPUT)) delete $(id).dataset.touched;
     saved = { ...s };
     update();
@@ -161,8 +179,9 @@ export function createAlertsTab({ api, send, current, now = Date.now }) {
   // ---- Events ----
   form.addEventListener('input', () => update());
   form.addEventListener('change', () => update());
-  for (const input of [channelId, after]) input.addEventListener('blur', () => { input.dataset.touched = '1'; update(); });
-  for (const b of document.querySelectorAll('.alerts-presets button')) b.addEventListener('click', () => { after.value = b.dataset.minutes; after.dataset.touched = '1'; update(); });
+  for (const input of [channelId, after, thiAfter]) input.addEventListener('blur', () => { input.dataset.touched = '1'; update(); });
+  for (const b of document.querySelectorAll('.alerts-presets button[data-minutes]')) b.addEventListener('click', () => { after.value = b.dataset.minutes; after.dataset.touched = '1'; update(); });
+  for (const b of document.querySelectorAll('.alerts-thi-presets button[data-thi-minutes]')) b.addEventListener('click', () => { thiAfter.value = b.dataset.thiMinutes; thiAfter.dataset.touched = '1'; update(); });
   $('alerts-defaults').addEventListener('click', () => {
     template.value = overview.defaults.warningTemplate; ended.value = overview.defaults.endedTemplate; update();
     notice('Default texts restored. Save to keep them.', 'info');
@@ -186,11 +205,12 @@ export function createAlertsTab({ api, send, current, now = Date.now }) {
   testButton.addEventListener('click', async () => {
     const { settings, valid } = update({ showAll: true });
     if (!valid) return;
-    const kind = previewKind === 'ended' ? 'ended' : 'warning';
+    const kind = previewKind === 'ended' ? 'ended' : previewKind === 'thi' ? 'thi' : 'warning';
     testing = true; testButton.disabled = true; testButton.textContent = 'Sending…';
     try {
       const result = await send('/api/alerts/test', 'POST', { kind, deviceId: current()?.deviceId, settings });
-      notice(`Test ${kind === 'ended' ? 'end' : 'warning'} message sent to ${ALERT_CHANNELS[result.channel]?.name ?? result.channel}. Check that it arrived.`, 'success');
+      const kindLabel = kind === 'ended' ? 'end' : kind === 'thi' ? 'heat-stress (THI)' : 'gas warning';
+      notice(`Test ${kindLabel} message sent to ${ALERT_CHANNELS[result.channel]?.name ?? result.channel}. Check that it arrived.`, 'success');
     } catch (err) { notice(err.message, 'error'); }
     finally {
       testButton.textContent = 'Send test message';

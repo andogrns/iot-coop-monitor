@@ -77,7 +77,8 @@ export function formatBytes(bytes) {
 const TONE_RANK = { danger: 4, warn: 3, info: 2, muted: 1, ok: 0 };
 
 export const STATUS_TOKENS = {
-  GAS_WARNING: { label: 'Gas warning', tone: 'danger', detail: 'Gas response is above the warning threshold.' },
+  GAS_WARNING: { label: 'Gas warning', tone: 'danger', detail: 'Gas response is above the warning threshold (Tier 2 Alert).' },
+  GAS_WATCH: { label: 'Gas watch (Tier 1)', tone: 'warn', detail: 'Gas response is in the Tier 1 Watch band (elevated relative response, below sustained Tier 2 Alert).' },
   AHT_ERROR: { label: 'Temperature/humidity sensor error', tone: 'warn', detail: 'The AHT20 sensor is not responding, so temperature and humidity are unavailable. Gas warnings are paused until it recovers.' },
   BMP_ERROR: { label: 'Pressure sensor error', tone: 'warn', detail: 'The BMP280 sensor is not responding, so pressure is unavailable. Gas warnings are paused until it recovers.' },
   MQ_ADC_HIGH: { label: 'Gas sensor signal too high', tone: 'warn', detail: 'The gas sensor signal is at the top of its measurable range. Gas warnings are paused; check the sensor wiring and supply.' },

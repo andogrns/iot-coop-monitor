@@ -4,9 +4,9 @@
 //   createSettingsTab({ send, current, connection, reload }) -> { fill(device), status(device) }
 //
 // app.js keeps the shared state (logCursor, formDevice) and decides when these run.
-import { formatDateTime, formatNumber } from './format.js?v=0242141ec619';
-import { badge, confirmDialog, el, emptyState, notice, setRelativeTime } from './ui.js?v=c84da061d886';
-import { DEMO_GROUPS, supportsDemoCommands, validateDemoCommand } from './demo-commands.js?v=3fc74c5aaf7c';
+import { formatDateTime, formatNumber } from './format.js?v=ce74afa50658';
+import { badge, confirmDialog, el, emptyState, notice, setRelativeTime } from './ui.js?v=681ee03fa2aa';
+import { DEMO_GROUPS, supportsDemoCommands, validateDemoCommand } from './demo-commands.js?v=68c3741e02bb';
 
 const $ = id => document.getElementById(id);
 

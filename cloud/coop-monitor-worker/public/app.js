@@ -1,15 +1,15 @@
 import { createHistoryExport } from './history-export.js?v=bbaff202f06f';
-import { METRICS, createTrends, metricValue, nameOf, withUnit } from './trends.js?v=97c1d5049243';
-import { bandRange, readingThi, thiBand } from './thi.js?v=12dccfd4748f';
-import { createManualArchives } from './manual-archive.js?v=42f0aa27fd9a';
-import { createArchiveLibrary } from './archive-library.js?v=ac6e99daf55f';
+import { METRICS, createTrends, metricValue, nameOf, withUnit } from './trends.js?v=d88964bfb317';
+import { bandRange, coopHazardState, readingThi, readingVaporPressure, thiBand } from './thi.js?v=da09b2945eca';
+import { createManualArchives } from './manual-archive.js?v=1ab2d6b395dc';
+import { createArchiveLibrary } from './archive-library.js?v=15ea647459d7';
 import { createHistorySelection } from './history-selection.js?v=08b600a0173d';
 import { pageCount, pageItems } from './history-pager.js?v=c7136edb1112';
-import { describeStatus, formatBytes, formatDateTime, formatNumber, hasStatus } from './format.js?v=0242141ec619';
-import { formatDate, formatTime } from './format.js?v=0242141ec619';
-import { badge, banner, clearRelativeTime, confirmDialog, el, emptyState, notice, setClock, setRelativeTime } from './ui.js?v=c84da061d886';
-import { createConsoleTab, createSettingsTab } from './console.js?v=fe27228846cb';
-import { createAlertsTab } from './alerts.js?v=4e5e1dd39dd2';
+import { describeStatus, formatBytes, formatDateTime, formatNumber, hasStatus } from './format.js?v=ce74afa50658';
+import { formatDate, formatTime } from './format.js?v=ce74afa50658';
+import { badge, banner, clearRelativeTime, confirmDialog, el, emptyState, notice, setClock, setRelativeTime } from './ui.js?v=681ee03fa2aa';
+import { createConsoleTab, createSettingsTab } from './console.js?v=88ebbb5d56aa';
+import { createAlertsTab } from './alerts.js?v=bfb91442a465';
 
 // ===== Shared state, API and helpers =====
 const $ = id => document.getElementById(id);
@@ -129,13 +129,25 @@ let bannerSignature = '';
 function renderBanners(d) {
   const list = [];
   if (d) {
-    const r = d.latestReading, cap = snapshot?.capacity;
-    if (hasStatus(latestStatus(d), 'GAS_WARNING')) {
+    const r = d.latestReading, cap = snapshot?.capacity, raw = latestStatus(d);
+    const thiVal = readingThi(r), band = thiBand(thiVal), vp = readingVaporPressure(r), hazard = coopHazardState(r);
+    const thiNote = band ? ` Heat stress: THI ${formatNumber(thiVal, { digits: 1 })} (${band.label}${Number.isFinite(vp) ? `, vapor pressure ${formatNumber(vp, { digits: 1, unit: 'hPa' })}` : ''}).` : '';
+    if (hasStatus(raw, 'GAS_WARNING')) {
       const mv = formatNumber(r?.mqMv, { digits: 1, unit: 'mV' }), threshold = formatNumber(r?.mqThresholdMv, { digits: 1, unit: 'mV' });
-      if (!d.stale) list.push({ tone: 'danger', title: `Gas warning at ${d.label}`,
-        text: `Gas response is ${mv}, above the warning threshold of ${threshold}. This is a relative MQ-135 sensor response, not an ammonia ppm value.` });
-      else list.push({ tone: 'warn', title: `${d.label} is offline. Its last reading was a gas warning`,
+      if (!d.stale) {
+        const dual = hazard?.key === 'dual';
+        list.push({ tone: 'danger', title: dual ? `Dual hazard (Gas warning + THI ${band.label}) at ${d.label}` : `Gas warning at ${d.label}`,
+          text: `Gas response is ${mv}, above the Tier 2 alert threshold of ${threshold}.${dual ? thiNote : ''} This is a relative MQ-135 sensor response, not an ammonia ppm value.` });
+      } else list.push({ tone: 'warn', title: `${d.label} is offline. Its last reading was a gas warning`,
         text: `At ${formatDateTime(readingAt(r))} gas response was ${mv}, above the ${threshold} threshold. The current condition is unknown until the device reconnects.` });
+    } else if (!d.stale && hasStatus(raw, 'GAS_WATCH')) {
+      const mv = formatNumber(r?.mqMv, { digits: 1, unit: 'mV' }), threshold = formatNumber(r?.mqThresholdMv, { digits: 1, unit: 'mV' });
+      const dual = hazard?.key === 'dual';
+      list.push({ tone: dual ? 'danger' : 'warn', title: dual ? `Dual hazard (Gas watch + THI ${band.label}) at ${d.label}` : `Gas watch (Tier 1) at ${d.label}`,
+        text: `Gas response is ${mv} (elevated Tier 1 watch, below sustained Tier 2 alert at ${threshold}).${dual ? thiNote : ''} Relative MQ-135 response, not an ammonia ppm value.` });
+    } else if (!d.stale && band?.key === 'emergency') {
+      list.push({ tone: 'danger', title: `Heat stress emergency (THI ${formatNumber(thiVal, { digits: 1 })}) at ${d.label}`,
+        text: `Temperature ${formatNumber(r?.ahtTemperatureC, { digits: 1, unit: '°C' })}, humidity ${formatNumber(r?.humidityPct, { digits: 0, unit: '%' })}${Number.isFinite(vp) ? ` (vapor pressure ${formatNumber(vp, { digits: 1, unit: 'hPa' })})` : ''}. Laying-hen THI is in the Emergency band (≥ 81). Check airflow, shading, and drinking water.` });
     }
     if (d.writesPaused) list.push({ tone: 'warn', title: 'Uploads are paused',
       text: `New readings from ${d.label} are not being recorded in the cloud.`, actionLabel: 'Resume uploads', onAction: () => setUploadsPaused(false) });
@@ -187,17 +199,19 @@ function renderTiles(d) {
     if (m.key === 'mqMv') {
       const b = tile.querySelector('.badge'), gauge = tile.querySelector('.gauge'), threshold = r?.mqThresholdMv;
       // Firmware suppresses gas warnings during warm-up, calibration and sensor faults (coop_monitor.ino).
-      const [gasLabel, gasTone] = hasStatus(raw, 'GAS_WARNING') ? ['Gas warning', 'danger']
+      const isWarn = hasStatus(raw, 'GAS_WARNING'), isWatch = !isWarn && hasStatus(raw, 'GAS_WATCH');
+      const [gasLabel, gasTone] = isWarn ? ['Gas warning', 'danger']
         : status.items.some(i => WARNING_GUARDS.includes(i.token)) ? ['Warnings paused', status.tone]
+        : isWatch ? ['Gas watch', 'warn']
         : status.tone === 'ok' ? ['Normal', 'ok'] : [status.label, status.tone];
       b.className = `badge ${d.stale ? 'muted' : gasTone}`; b.textContent = r ? gasLabel : ''; b.title = raw ? `${status.detail}\nFirmware status: ${raw}` : '';
-      tile.classList.toggle('danger', !d.stale && hasStatus(raw, 'GAS_WARNING'));
+      tile.classList.toggle('danger', !d.stale && isWarn);
       gauge.hidden = !(Number.isFinite(v) && Number.isFinite(threshold) && threshold > 0);
       if (!gauge.hidden) {
         const scale = threshold * 1.25, level = Math.min(100, Math.max(0, v / scale * 100));
-        gauge.className = `gauge ${v >= threshold ? 'danger' : v >= threshold * 0.9 ? 'warn' : 'ok'}`;
+        gauge.className = `gauge ${isWarn || v >= threshold ? 'danger' : isWatch || v >= threshold * 0.9 ? 'warn' : 'ok'}`;
         gauge.style.setProperty('--level', `${level.toFixed(1)}%`);
-        gauge.title = `${formatNumber(v / threshold * 100, { digits: 0 })}% of the warning threshold`;
+        gauge.title = `${formatNumber(v / threshold * 100, { digits: 0 })}% of the Tier 2 alert threshold`;
       }
       note.textContent = !r ? 'No readings yet'
         : !Number.isFinite(v) ? 'Gas sensor value missing'
@@ -211,9 +225,9 @@ function renderTiles(d) {
         : m.description;
       // THI: heat-stress band of the latest reading (laying-hen bands, Kim et al. 2024; see thi.js).
       if (m.key === 'thi') {
-        const b = tile.querySelector('.badge'), band = thiBand(v);
+        const b = tile.querySelector('.badge'), band = thiBand(v), vp = readingVaporPressure(r);
         b.className = `badge ${d.stale ? 'muted' : band?.tone ?? 'muted'}`; b.textContent = band ? band.label : '';
-        b.title = band ? `THI ${bandRange(band)}: ${band.label}${d.stale ? ' (device offline; last reported reading)' : ''}` : '';
+        b.title = band ? `THI ${bandRange(band)}: ${band.label}${Number.isFinite(vp) ? ` · Vapor pressure ${formatNumber(vp, { digits: 1, unit: 'hPa' })}` : ''}${d.stale ? ' (device offline; last reported reading)' : ''}` : '';
         tile.title = 'Show THI on the chart. Temperature-humidity index, worked out from the AHT20 temperature and humidity (NRC 1971). Bands for laying hens (Kim et al., 2024): Comfort < 70, Alert 70–75, Danger 75–81, Emergency ≥ 81.';
       }
     }
@@ -381,7 +395,7 @@ $('device').addEventListener('change', () => {
 // One view at a time: "latest" uses mode=latest; the presets and "custom" load the #from/#to range,
 // so the summary count, the table and the CSV export always describe the same range.
 const HISTORY_PRESETS = { '1h': 3600000, '24h': 86400000, '7d': 7 * 86400000 };
-const HISTORY_FAULTS = ['AHT_ERROR', 'BMP_ERROR', 'MQ_ADC_HIGH'];
+const HISTORY_FAULTS = ['AHT_ERROR', 'BMP_ERROR', 'MQ_ADC_HIGH', 'GAS_WATCH'];
 const HISTORY_ESTIMATED = 'Estimated time: the monitor’s clock had not been set yet (for example just after a restart), so this time was worked out from how long it had been running. It may be off by a few seconds.';
 // The table shows one numbered page at a time (Rows per page). Every page of a view reads the same
 // pinned window: the applied range, or for Latest the window its first page reported, so pages

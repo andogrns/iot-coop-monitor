@@ -4,6 +4,7 @@ import { exchange, snapshot, history, logs, setConfig, enqueueCommand, commandHi
 import { maintenance, archiveList, archiveDownload } from './archive.js';
 import { gasAlerts, GAS_ALERT_CRON } from './gas-alerts.js';
 import { deviceAlerts } from './device-alerts.js';
+import { thiAlerts } from './thi-alerts.js';
 import { alertOverview, saveAlertSettings, sendTestAlert } from './notify.js';
 import { archiveFolders, archiveFiles } from './archive-folders.js';
 import { archiveSelection, startManualArchive, continueManualArchive } from './manual-archive.js';
@@ -89,6 +90,7 @@ export default {
   scheduled(event,env,ctx){
     if(event.cron===GAS_ALERT_CRON){
       ctx.waitUntil(gasAlerts(env).catch(() => { console.error('scheduled_gas_alerts_failed'); throw new Error('Scheduled gas alert check failed'); }));
+      ctx.waitUntil(thiAlerts(env).catch(() => { console.error('scheduled_thi_alerts_failed'); throw new Error('Scheduled THI alert check failed'); }));
       ctx.waitUntil(deviceAlerts(env).catch(() => { console.error('scheduled_device_alerts_failed'); throw new Error('Scheduled device alert check failed'); }));
       return;
     }

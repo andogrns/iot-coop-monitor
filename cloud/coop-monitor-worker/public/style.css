@@ -394,6 +394,7 @@ main, .app-footer { max-width: 1280px; margin: 0 auto; padding: var(--space-5) v
 .trend-svg .chart-threshold { stroke: var(--danger); stroke-width: 1.5; stroke-dasharray: 6 4; }
 .trend-svg text.chart-threshold-label { fill: var(--danger); font-weight: 600; paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
 .trend-svg .chart-warning { fill: var(--danger); opacity: .14; }
+.trend-svg .chart-watch { fill: var(--warn); opacity: .16; }
 .trend-svg .chart-warning-tick { fill: var(--danger); }
 /* Series identity (multi-reading views): colour follows the reading, never its position. */
 .series-mqMv { --series: var(--series-1); }
@@ -465,6 +466,7 @@ main, .app-footer { max-width: 1280px; margin: 0 auto; padding: var(--space-5) v
 .legend-line { width: 16px; height: 2px; background: var(--accent); border-radius: 1px; }
 .legend-threshold { width: 16px; border-top: 2px dashed var(--danger); }
 .legend-warning { width: 12px; height: 12px; background: var(--danger); opacity: .25; border-radius: 2px; }
+.legend-watch { width: 12px; height: 12px; background: var(--warn); opacity: .30; border-radius: 2px; }
 #trend-status { min-height: 18px; margin: var(--space-2) 0 0; }
 #trend-status.error { color: var(--danger); }
 .trend-inspector { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px var(--space-3); margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); }

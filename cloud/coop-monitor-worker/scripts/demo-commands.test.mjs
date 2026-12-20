@@ -19,7 +19,8 @@ test('firmware version checks distinguish demo firmware from production while pr
 });
 
 test('every Console demo trigger button and parameterized command passes strict allowlist validation', () => {
-  assert.ok(DEMO_GROUPS.length >= 5);
+  assert.ok(DEMO_GROUPS.length >= 6);
+  assert.ok(DEMO_GROUPS.some(g => g.id === 'v7' && g.buttons.length >= 10), 'v7 MQ+THI group present');
   let buttonCount = 0;
   for (const g of DEMO_GROUPS) {
     assert.ok(g.buttons.length > 0, g.id);
@@ -29,7 +30,7 @@ test('every Console demo trigger button and parameterized command passes strict 
       assert.notEqual(b.command, 'DEMO OFFLINE ON', 'UI must not expose indefinite remote offline lockout');
     }
   }
-  assert.ok(buttonCount >= 35);
+  assert.ok(buttonCount >= 47);
 
   // Parameterized commands
   for (const valid of [

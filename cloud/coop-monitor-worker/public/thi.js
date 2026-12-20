@@ -19,11 +19,52 @@ export function thi(temperatureC, humidityPct) {
   const f = 1.8 * temperatureC + 32;
   return f - (0.55 - 0.0055 * humidityPct) * (f - 58);
 }
+// Magnus-Tetens water vapor pressure e (hPa), IEEE Draft v7 Eq. (2).
+export function vaporPressureHpa(temperatureC, humidityPct) {
+  if (!Number.isFinite(temperatureC) || !Number.isFinite(humidityPct)) return null;
+  return (humidityPct / 100) * 6.112 * Math.exp((17.67 * temperatureC) / (temperatureC + 243.5));
+}
 // The notebook uses the AHT20 temperature (both values come from the same sensor).
 export const readingThi = r => r ? thi(r.ahtTemperatureC, r.humidityPct) : null;
+export const readingVaporPressure = r => r ? vaporPressureHpa(r.ahtTemperatureC, r.humidityPct) : null;
 export const thiBand = value => Number.isFinite(value) ? THI_BANDS.find(b => value >= b.min && value < b.max) : null;
 // Range text for a band: "< 70", "70–75", "75–81", "≥ 81".
 export const bandRange = b => !Number.isFinite(b.min) ? `< ${b.max}` : !Number.isFinite(b.max) ? `≥ ${b.min}` : `${b.min}–${b.max}`;
+
+// 2-D MQ + THI dual-hazard coop state (IEEE Draft v7): combines relative gas state (GAS_WARNING / GAS_WATCH)
+// with laying-hen heat stress (THI >= 75 Danger / >= 81 Emergency).
+export function coopHazardState(reading) {
+  if (!reading) return null;
+  const tokens = typeof reading.status === 'string'
+    ? reading.status.split('|').map(t => t.trim().toUpperCase()).filter(Boolean)
+    : [];
+  const gasAlert = tokens.includes('GAS_WARNING');
+  const gasWatch = !gasAlert && tokens.includes('GAS_WATCH');
+  const gasElevated = gasAlert || gasWatch;
+  const thiVal = Number.isFinite(reading.thi) ? reading.thi : readingThi(reading);
+  const band = thiBand(thiVal);
+  const heatElevated = Boolean(band && (band.key === 'danger' || band.key === 'emergency'));
+  if (!tokens.length && !band) return null;
+  if (gasElevated && heatElevated) {
+    return {
+      key: 'dual',
+      label: 'Dual hazard',
+      tone: 'danger',
+      detail: `${gasAlert ? 'Gas alert' : 'Gas watch'} combined with laying-hen THI ${band.label} (${thiVal.toFixed(1)}).`,
+    };
+  }
+  if (gasAlert) return { key: 'gas_alert', label: 'Gas alert', tone: 'danger', detail: 'Sustained Tier 2 relative gas response alert.' };
+  if (gasWatch) return { key: 'gas_watch', label: 'Gas watch', tone: 'warn', detail: 'Elevated Tier 1 relative gas response watch.' };
+  if (heatElevated) {
+    return {
+      key: 'heat',
+      label: `Heat stress (${band.label})`,
+      tone: band.key === 'emergency' ? 'danger' : 'warn',
+      detail: `Laying-hen THI ${thiVal.toFixed(1)} (${band.label}, ${bandRange(band)}).`,
+    };
+  }
+  return { key: 'normal', label: 'Normal', tone: 'ok', detail: 'Gas response and laying-hen THI are within normal bands.' };
+}
 
 // Time spent in each band. Each reading counts until the next one of the same boot, unless the step is a gap
 // longer than gapMs (then it counts for nothing, as the chart line also breaks there). With no measurable time

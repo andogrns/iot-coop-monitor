@@ -8,7 +8,7 @@ namespace dashboard {
 constexpr uint32_t PROTOCOL_VERSION = 1;
 // Uses -demo suffix so the dashboard Console enables both SD commands AND the Demo showcase triggers card
 // exclusively on demo devices while keeping production coop-monitor-01 clean and unaffected.
-constexpr char FIRMWARE_VERSION[] = "cloudflare-1.2.0-demo";
+constexpr char FIRMWARE_VERSION[] = "cloudflare-1.3.0-demo";
 constexpr char DEFAULT_DEVICE_ID[] = "coop-monitor-demo";
 constexpr char ENDPOINT[] = "https://coop-monitor-worker.coop-monitor-worker.workers.dev/api/device/exchange";
 constexpr size_t READING_CAPACITY = 64, LOG_CAPACITY = 16, BATCH_SIZE = 12;

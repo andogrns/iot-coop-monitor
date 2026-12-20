@@ -1,6 +1,6 @@
 import { verifiedArchiveZip, archiveZipName, archiveFileName } from './archive-zip.js?v=0a25c8ade641';
-import { formatBytes, formatDateTime, formatNumber } from './format.js?v=0242141ec619';
-import { badge, el, emptyState, notice, setRelativeTime } from './ui.js?v=c84da061d886';
+import { formatBytes, formatDateTime, formatNumber } from './format.js?v=ce74afa50658';
+import { badge, el, emptyState, notice, setRelativeTime } from './ui.js?v=681ee03fa2aa';
 
 export async function allArchiveFiles(api, deviceId, folder, current = () => true) {
   const files = [], keys = new Set(), cursors = new Set(); let cursor;

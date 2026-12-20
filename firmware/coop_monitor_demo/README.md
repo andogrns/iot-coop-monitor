@@ -7,7 +7,8 @@ Separate demo/showcase firmware for a **second classic ESP32 DevKit (`ESP32-WROO
 ## How it works
 
 - **Real sensors by default:** reads live MQ-135 (GPIO34 via 10 kΩ/10 kΩ divider), AHT20 (0x38 on GPIO25/26), and BMP280 (0x76/0x77 on GPIO25/26) using the same CRC/trim-checked readers as production.
-- **Full Cloudflare Dashboard compatibility:** connects over verified TLS (`cloudflare_roots.h`) to the live Cloudflare Worker as a separate registered device (`coop-monitor-demo`, label **Coop Monitor Demo**). The dashboard header automatically shows a **Device selector dropdown** to switch between **Coop monitor 01** and **Coop Monitor Demo**.
+- **IEEE Paper Draft v7 MQ+THI Policy (`v7_policy.h`, `cloudflare-1.3.0-demo`):** replaces the broken static `1.15 μ` cutoff with the provisional two-tier **relative gas-response** policy — **Tier 1 Watch** (`1.25×` cal / `k = 3` upper → `GAS_WATCH`) and **Tier 2 Alert** (`1.29×` cal / `k = 5` / `~P90` → `GAS_WARNING` with sustained persistence and brief-dip bridging, toggling between fast demo `consecutive`-sample persistence and exact v7 `30 min / 15 min` bridge) — paired with independent laying-hen **THI** bands (`< 70 / 70–75 / 75–81 / ≥ 81`), water vapor pressure (`e`, hPa), analytical `MQ_vp` (never subtracted from live alarm cutoffs), 2-D dual-hazard coop state `[MQ_vp, THI]`, non-suppressing rapid `ΔRH` moisture advisories, rolling Stage-1 drift detection + re-anchoring, and BMP280 elevation/thermal QA.
+- **Full Cloudflare Dashboard compatibility:** connects over verified TLS (`cloudflare_roots.h`) to the live Cloudflare Worker (`cloudflare-1.3.0-demo` stays 100% compatible with deployed Worker `fab8976d`) as a separate registered device (`coop-monitor-demo`, label **Coop Monitor Demo**). The dashboard header automatically shows a **Device selector dropdown** to switch between **Coop monitor 01** and **Coop Monitor Demo**.
 - **Simulated microSD backup (`demo_sd_backup.h`):** since no physical SD reader is wired, readings and events buffer in RAM and commit in 512-byte sectors to an in-RAM virtual `/coop/bNNNNN.csv` file (flushing every 60 s or on demand). All 5 Console SD commands (`SD_STATUS`, `SD_TAIL`, `SD_FLUSH`, `SD_EJECT`, `SD_MOUNT`) and `Overview → Device health → SD backup` work live.
 - **Fast demo timings (overridable):**
   - Boot warm-up: **15 seconds** (instead of 10 min), adjustable via `DEMO WARMUP <sec>`.
@@ -78,6 +79,14 @@ Every trigger below can be clicked directly from the **Demo showcase triggers** 
   - `DEMO CAL SEED` — instant valid calibration from current live sensor values
   - `DEMO CAL CLEAR` — clears NVS calibration (`CAL_MISSING`)
   - `DEMO CAL TIMING FAST` (`10 s + 20 s`, min 5 samples — default) / `DEMO CAL TIMING REAL` (`10 min + 5 min`, min 60 samples)
+- **IEEE Draft v7 MQ+THI policy triggers (USB Serial `115200 baud`, Newline):**
+  - `V7 STATUS` / `DEMO V7 STATUS` — print active v7 two-tier thresholds, persistence state, THI + band, vapor pressure, analytical `MQ_vp`, 2-D `[MQ_vp, THI]` state, elevation band, rapid-RH flag, and rolling drift stats
+  - `DEMO V7 OCT` | `DEMO V7 NOVA` | `DEMO V7 NOVB` | `DEMO V7 AUTO` — load exact closed-dataset v7 regimes (`753.7/767.5`, `174.5/178.5`, `265.4/270.1 mV`) or return to calibrated `v7_auto` (`1.25× / 1.29×`)
+  - `DEMO V7 WATCH` — pin MQ between Tier 1 Watch and Tier 2 Alert (`GAS_WATCH`, no red `GAS_WARNING`)
+  - `DEMO V7 DUAL` — 2-D Dual-Hazard scene (`MQ ≥ Tier 2 Alert` + `THI Emergency ≥ 81`)
+  - `DEMO V7 RAIN` — simulate 23 Oct rapid-RH rain spike (`+26 %RH`, 2-sample peak) -> triggers rapid-RH moisture advisory while persistence suppresses Tier 2 false alarm
+  - `DEMO V7 DRIFT` / `DEMO V7 REANCHOR` — inject a `+41%` Stage-1 baseline shift into the rolling window, then re-anchor Watch/Alert (`1.02× med` / `max(P90, 1.04× med)`)
+  - `DEMO V7 PERSIST FAST` | `DEMO V7 PERSIST REAL` — toggle demo persistence (`consecutive` samples, 1-sample dip bridge) vs. exact v7 paper persistence (`30 min` sustained, `15 min` dip bridge)
 - **Virtual SD, offline queue, Device Health & Logs:**
   - `DEMO SD OK` | `DEMO SD ERROR` | `DEMO SD VERIFY_ERR` | `DEMO SD ABSENT`
   - `DEMO OFFLINE <sec>` | `DEMO OFFLINE ON` | `DEMO OFFLINE OFF` — pauses cloud exchanges locally while sensing queues in RAM + virtual SD; reconnects and drains backlog seamlessly on the same boot

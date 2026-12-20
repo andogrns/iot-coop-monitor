@@ -1,5 +1,5 @@
-import { formatNumber } from './format.js?v=0242141ec619';
-import { confirmDialog } from './ui.js?v=c84da061d886';
+import { formatNumber } from './format.js?v=ce74afa50658';
+import { confirmDialog } from './ui.js?v=681ee03fa2aa';
 
 const count = n => formatNumber(n, { digits: 0 });
 const readings = n => `${count(n)} ${n === 1 ? 'reading' : 'readings'}`;

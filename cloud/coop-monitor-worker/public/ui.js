@@ -13,7 +13,7 @@
 //   setRelativeTime(element, value, format)    -> keeps element text ticking every second;
 //                                                 format(relative, absolute) builds the text, title shows absolute.
 //   setClock(nowFn)                            -> clock used by relative times (server-anchored in app.js)
-import { formatDateTime, relativeTime } from './format.js?v=0242141ec619';
+import { formatDateTime, relativeTime } from './format.js?v=ce74afa50658';
 
 export function el(tag, className, text) {
   const node = document.createElement(tag);
